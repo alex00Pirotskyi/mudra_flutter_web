@@ -1,0 +1,84 @@
+name: Release trusted macOS installer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mudra-macos-signed-release
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: macos-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build universal application without signing credentials
+        run: bash installer/build_macos.sh
+      - name: Import Developer ID and notarize
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for key in APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_ID APPLE_APP_SPECIFIC_PASSWORD; do
+            if [[ -z "${!key:-}" ]]; then echo "Missing secret: $key"; exit 1; fi
+          done
+          keychain="$RUNNER_TEMP/mudra-release.keychain-db"
+          cert="$RUNNER_TEMP/mudra-release.p12"
+          keypass="$(openssl rand -hex 32)"
+          echo "::add-mask::$keypass"
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -f "$cert"' EXIT
+          umask 077
+          printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 -D > "$cert"
+          security create-keychain -p "$keypass" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keypass" "$keychain"
+          security import "$cert" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keypass" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          rm -f "$cert"
+          identity="$(security find-identity -v -p codesigning "$keychain" | grep -F "($APPLE_TEAM_ID)" | awk '/"Developer ID Application:/{print $2; exit}' || true)"
+          test -n "$identity" || { echo "Certificate must be Developer ID Application for the configured team, not Apple Distribution/TestFlight."; exit 1; }
+          xcrun notarytool store-credentials mudra-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --keychain "$keychain"
+          unset APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD keypass
+          export MUDRA_CODESIGN_IDENTITY="$identity" MUDRA_NOTARY_PROFILE=mudra-notary MUDRA_NOTARY_KEYCHAIN="$keychain"
+          bash installer/release_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudra-bridge-macos-signed
+          path: dist/MudraBridge-macOS.dmg
+          if-no-files-found: error
+  publish:
+    needs: signed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-macos-signed
+          path: dist
+      - name: Publish only verified notarized installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -s dist/MudraBridge-macOS.dmg
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$current" != "$GITHUB_SHA" ]; then echo "Main has changed; refusing stale release."; exit 1; fi
+          if ! gh release view macos-demo >/dev/null 2>&1; then
+            gh release create macos-demo --target "$GITHUB_SHA" --prerelease --title "Mudra Bridge for macOS" --notes "Developer ID signed and Apple-notarized universal macOS installer."
+          fi
+          gh release upload macos-demo dist/MudraBridge-macOS.dmg --clobber
+          gh release edit macos-demo --notes "Signed and notarized universal DMG from commit $GITHUB_SHA. Open the disk image and drag Mudra Bridge to Applications."

@@ -61,3 +61,19 @@ Verify login, account isolation and actual device communication before using rea
 `make test` installs relay dependencies and runs protocol validation and password hashing and authentication utility tests. GitHub CI also syntax-checks the relay, compiles Flutter Web and Windows bridge, builds an Inno Setup executable with the app-local Visual C++ runtime, and smoke-tests installation and uninstallation before publishing. Cloudflare integration tests, rate-limit hardening, credential rotation UX, hardware streaming tests, and independent security review are required before production.
 
 The website offers **Install macOS Bridge** alongside Windows. The Mac download uses a separate public release and is not available until signing and notarization succeed. The bridge bundle identifier is `com.mudra.web.bridge`.
+
+## Trusted macOS distribution
+
+The separate bundle identifier is `com.mudra.web.bridge`, not the existing Mudra Link TestFlight identifier. The original private project remains unchanged. The original signing workflow uses `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID` and an iOS provisioning profile. GitHub repository secrets cannot be read back or automatically copied. Reuse the same Apple developer team if authorized; use an actual **Developer ID Application** certificate for direct distribution. Apple Distribution/TestFlight certificates and mobile provisioning profiles cannot replace it.
+
+On a Mac with a valid Developer ID Application certificate and its private key already in Keychain, configure notarization once via `xcrun notarytool store-credentials mudra-notary` (interactive), then run `make macos-release`. The signed, notarized DMG is written to `dist/MudraBridge-macOS.dmg`. If multiple signing identities are installed, set `MUDRA_CODESIGN_IDENTITY` to the authorized Developer ID identity SHA-1. To publish from a trusted Mac with an authenticated developer GitHub CLI, create the `macos-demo` release if needed and upload that DMG. No user GitHub account required.
+
+For CI publication, create a restricted `macos-signing` GitHub environment, restrict it to main and trusted maintainers, and supply the following secrets through GitHub settings. Never commit certificate/private key material. The signing job imports the key into a temporary keychain and destroys it after use:
+
+- `APPLE_CERTIFICATE_P12_BASE64` (Developer ID Application certificate with its private key)
+- `APPLE_CERTIFICATE_PASSWORD`
+- `APPLE_TEAM_ID`
+- `APPLE_ID` (authorized Apple developer account)
+- `APPLE_APP_SPECIFIC_PASSWORD` (notarization)
+
+Run [Release trusted macOS installer](https://github.com/alex00Pirotskyi/mudra_flutter_web/actions/workflows/release-macos.yml) from main. This builds, signs inside-out with hardened runtime and timestamp, notarizes app and DMG, staples both tickets, assesses with Gatekeeper and publishes only if all checks pass. Regular CI does not access signing secrets or publish unsigned Mac installers. TestFlight would require a separate App Store Connect app and beta configuration; it is not used for this distribution path.
