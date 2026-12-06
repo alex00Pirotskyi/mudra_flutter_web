@@ -1,0 +1,29 @@
+.DEFAULT_GOAL := help
+.PHONY: help test web relay-deps deploy deploy-only bridge-windows
+
+help:
+	@echo "make deploy          Test, build Flutter Web, and deploy Cloudflare Worker"
+	@echo "make deploy-only     Deploy already-built web assets"
+	@echo "make test            Run relay protocol tests"
+	@echo "make web             Build Flutter Web release"
+	@echo "make bridge-windows  Build native Windows bridge (Windows host only)"
+
+test:
+	node --test relay/test/*.test.mjs
+	node --check relay/src/index.mjs
+	node --check scripts/deploy.mjs
+
+web:
+	cd web && flutter pub get && flutter build web --release
+
+relay-deps:
+	cd relay && npm install --no-audit --no-fund
+
+deploy: test web relay-deps
+	$(MAKE) deploy-only
+
+deploy-only:
+	node --env-file-if-exists=relay/.deploy.env scripts/deploy.mjs
+
+bridge-windows:
+	cd bridge && flutter create --platforms=windows --project-name mudra_bridge . && flutter pub get && flutter build windows --release

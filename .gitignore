@@ -8,3 +8,5 @@
 **/.idea/
 **/.DS_Store
 **/ephemeral/
+relay/.deploy.env
+relay/.deploy-tmp-*/

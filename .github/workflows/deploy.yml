@@ -1,0 +1,37 @@
+name: Deploy Mudra Web
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mudra-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Test and build
+        run: make test web relay-deps
+      - name: Deploy website and relay
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MUDRA_OAUTH_CLIENT_ID: ${{ secrets.MUDRA_OAUTH_CLIENT_ID }}
+          MUDRA_OAUTH_CLIENT_SECRET: ${{ secrets.MUDRA_OAUTH_CLIENT_SECRET }}
+          MUDRA_ALLOWED_GITHUB_IDS: ${{ secrets.MUDRA_ALLOWED_GITHUB_IDS }}
+          CI: 'true'
+        run: |
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN"; exit 1; }
+          make deploy-only
