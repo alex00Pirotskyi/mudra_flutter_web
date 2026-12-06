@@ -1,0 +1,82 @@
+name: Package macOS development DMG
+on:
+  push:
+    branches: ['package/macos-demo-75396efa98f0']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 12
+    if: github.repository == 'alex00Pirotskyi/mudra_flutter_web' && github.ref == 'refs/heads/package/macos-demo-75396efa98f0'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_REVISION: '75396efa98f0ccd9fcadddedbbaf79ee23381ce4'
+      SOURCE_RUN: '47644954848'
+      SOURCE_ARTIFACT: '15986240277'
+    steps:
+      - name: Verify source artifact provenance
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/$SOURCE_ARTIFACT" | jq -e --arg sha "$SOURCE_REVISION" --argjson run "$SOURCE_RUN" '.name == "mudra-bridge-macos-development" and .expired == false and .workflow_run.head_sha == $sha and .workflow_run.id == $run' >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_REVISION" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+      - name: Download already-tested universal app
+        uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-macos-development
+          run-id: 47644954848
+          github-token: ${{ github.token }}
+          path: source-artifact
+      - name: Create and verify development disk image
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          mount="$(mktemp -d)"
+          mounted=0
+          cleanup(){
+            if [[ "$mounted" == 1 ]]; then hdiutil detach "$mount" -quiet || true; fi
+            rm -rf "$stage"
+            rmdir "$mount" || true
+          }
+          trap cleanup EXIT
+          mkdir -p "$stage/dmg" dist
+          ditto -x -k source-artifact/MudraBridge-macOS-development.zip "$stage/dmg"
+          app="$stage/dmg/Mudra Bridge.app"
+          test -d "$app"
+          execname="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          lipo "$app/Contents/MacOS/$execname" -verify_arch arm64 x86_64
+          lipo "$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS" -verify_arch arm64 x86_64
+          lipo "$app/Contents/Frameworks/App.framework/App" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=2 "$app"
+          ln -s /Applications "$stage/dmg/Applications"
+          name="MudraBridge-macOS-development-${SOURCE_REVISION:0:12}.dmg"
+          hdiutil create -volname "Mudra Bridge Development" -srcfolder "$stage/dmg" -format UDZO "dist/$name"
+          hdiutil verify "dist/$name"
+          hdiutil attach "dist/$name" -readonly -nobrowse -mountpoint "$mount"
+          mounted=1
+          test -L "$mount/Applications"
+          codesign --verify --deep --strict "$mount/Mudra Bridge.app"
+          hdiutil detach "$mount"
+          mounted=0
+          (cd dist && shasum -a 256 "$name" > "$name.sha256")
+      - name: Upload development DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mudra-bridge-macos-development-dmg
+          path: dist/
+          if-no-files-found: error
+      - name: Publish version-specific development DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="MudraBridge-macOS-development-${SOURCE_REVISION:0:12}.dmg"
+          tag="bridge-macos-demo-$SOURCE_REVISION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Development release already exists; refusing to replace it."
+            exit 1
+          fi
+          gh release create "$tag" "dist/$name" "dist/$name.sha256" --target "$SOURCE_REVISION" --prerelease --title "Mudra Bridge macOS development ${SOURCE_REVISION:0:12}" --notes "Universal Intel/Apple Silicon development DMG, packaged from successful CI run $SOURCE_RUN. Not Developer ID signed or notarized. macOS may reject it. Physical Bluetooth testing is not yet verified. This is separate from the trusted macOS release."
