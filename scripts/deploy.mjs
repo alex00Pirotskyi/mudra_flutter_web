@@ -3,6 +3,7 @@ import { existsSync,readFileSync,mkdirSync,writeFileSync,rmSync,statSync } from 
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stagePrivateUi } from './private-ui.mjs';
 const root=dirname(dirname(fileURLToPath(import.meta.url))),relay=join(root,'relay');
 if(!existsSync(join(root,'web','build','web','index.html'))){console.error('Flutter Web assets missing. Run make web first.');process.exit(1);}
 if(!existsSync(join(relay,'node_modules','wrangler','package.json'))){console.error('Wrangler missing. Run make relay-deps first.');process.exit(1);}
@@ -33,6 +34,16 @@ if(process.platform==='win32'&&process.argv.includes('--local-windows')){
   writeFileSync(join(target,filename),bytes);
   console.log('Staged signed installer: '+filename+' (SHA-256 '+localHash+')');
 }
-const result=spawnSync('npm',['run','deploy','--','--var','BRIDGE_REVISION:'+revision,'--var','BRIDGE_LOCAL_WINDOWS_SHA256:'+localHash],{cwd:relay,stdio:'inherit',env:process.env,shell:process.platform==='win32'});
+let privateUi={hash:'none',revision:'none'};
+const lab=join(root,'web','build','web','lab');
+if(process.argv.includes('--private-ui')){
+  privateUi=stagePrivateUi(root);
+}else{
+  rmSync(lab,{recursive:true,force:true});
+}
+const finalRevision=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});
+const finalClean=spawnSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'});
+if(finalRevision.status!==0||finalRevision.stdout.trim()!==revision||finalClean.status!==0||finalClean.stdout.trim()){console.error('Source changed during deployment build.');process.exit(1);}
+const result=spawnSync('npm',['run','deploy','--','--var','BRIDGE_REVISION:'+revision,'--var','BRIDGE_LOCAL_WINDOWS_SHA256:'+localHash,'--var','PRIVATE_UI_ACCESS_SHA256:'+privateUi.hash,'--var','PRIVATE_UI_REVISION:'+privateUi.revision],{cwd:relay,stdio:'inherit',env:process.env,shell:process.platform==='win32'});
 if(result.error)throw result.error;
 process.exitCode=result.status??1;

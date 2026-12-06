@@ -16,3 +16,7 @@ relay/.deploy-tmp-*/
 # Signing private keys never belong in this public source repository.
 *.pfx
 *.p12
+
+# Private local UI checkout and deployment-only access code.
+/.private-mudra-ui/
+/relay/.private-ui-access

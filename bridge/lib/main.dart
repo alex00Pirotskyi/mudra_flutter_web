@@ -177,7 +177,7 @@ class _GatewayState extends State<Gateway> {
     if(mounted)setState(()=>status='Relay disconnected');schedule();}
   Future<void> stop() async {active=false;controller=null;controlGeneration++;generation++;retry?.cancel();await stopDiscovery();final s=socket;socket=null;await s?.close();frames.clear();outstanding=null;pending=0;
     if(mounted)setState(()=>status='Remote access disabled');}
-  Future<void> forget() async {linkGeneration++;await stop();await storage.delete(key:'token');await storage.delete(key:'email');await storage.delete(key:'remoteDiscovery');if(mounted)setState((){token.clear();paired=false;remoteDiscovery=false;linkedEmail=null;linking=false;pairingCode=null;status='Not linked';});}
+  Future<void> forget() async {linkGeneration++;remoteDiscovery=false;await stop();await tail;final ids=approved.keys.toList();approved.clear();writable.clear();for(final id in ids){try{await ble.disconnect(id);}catch(_){}}await storage.delete(key:'token');await storage.delete(key:'email');await storage.delete(key:'remoteDiscovery');if(mounted)setState((){token.clear();paired=false;remoteDiscovery=false;linkedEmail=null;linking=false;pairingCode=null;status='Not linked';});}
   void handle(dynamic raw){
     if(raw is! String||raw.length>16384)return;
     dynamic m;try{m=jsonDecode(raw);}catch(_){return;}if(m is! Map<String,dynamic>)return;

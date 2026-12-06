@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { installerDownload } from './downloads.mjs';
+import {enabled as privateUiEnabled,canonicalPath,privatePath,handlePrivateUi,PRIVATE_COOKIE} from './private-ui.mjs';
 import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateAvailable, canRouteCommand, validateState } from './protocol.mjs';
 import {normalizeEmail,validPassword,validRecovery,accountId,hashPassword,verifyPassword,equalHex,consumeLimit,randomSecret,sha256} from './password-auth.mjs';
 
@@ -14,6 +15,11 @@ const json = (v, status = 200) => Response.json(v, {status, headers: {'Cache-Con
 const cookie = (name, val, age) => name+'='+val+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age;
 const readCookie = (req, key) => (req.headers.get('Cookie') || '').split(';').map(v=>v.trim()).find(v=>v.startsWith(key+'='))?.slice(key.length+1);
 const object = (env,uid) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(uid));
+async function verifyBrowserSession(env,token){
+  const cred=parseCredential(token);if(!cred)return false;
+  const result=await object(env,cred.uid).fetch('https://internal/api/me',{headers:{'x-role':'browser','x-id':cred.id,'x-hash':sha256(cred.secret),'x-account':cred.uid}});
+  return result.ok;
+}
 function safeEqual(a,b){ if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let v=0;for(let i=0;i<a.length;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0;}
 async function readSmallJson(req){
   if(!req.body||!(req.headers.get('Content-Type')||'').toLowerCase().startsWith('application/json'))throw Error('JSON required');
@@ -35,7 +41,7 @@ async function authenticate(req,env,url){
   const result=await object(env,uid).fetch('https://internal/auth-local',{method:'POST',body:JSON.stringify({op,email,password,recovery:op==='reset'?body.recovery.toLowerCase():null})});
   if(!result.ok)return result;
   const saved=await result.json();
-  const response=json({login:email,...(saved.recovery?{recovery:saved.recovery}:{}),expires:saved.expires});
+  const response=json({login:email,...(saved.recovery?{recovery:saved.recovery}:{}),expires:saved.expires,privateUi:privateUiEnabled(env)});
   response.headers.append('Set-Cookie',cookie(SESSION,uid+'.'+saved.id+'.'+saved.secret,Math.floor((saved.expires-Date.now())/1000)));
   return response;
 }
@@ -77,6 +83,9 @@ async function pairRequest(req,env,url){
 export default {async fetch(req,env){
   const u=new URL(req.url);
   try {
+    const path=canonicalPath(u.pathname);
+    if(path===null)return json({error:'Invalid path'},400);
+    if(privatePath(path)||path==='/auth/private-ui')return await handlePrivateUi(req,env,{session:readCookie(req,SESSION),permit:readCookie(req,PRIVATE_COOKIE),verifySession:token=>verifyBrowserSession(env,token)});
     if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
     if(req.method==='POST'&&u.pathname.startsWith('/auth/pair/'))return await pairRequest(req,env,u);
     if(u.pathname.startsWith('/download/'))return await installerDownload(req,env.BRIDGE_REVISION,fetch,{hash:env.BRIDGE_LOCAL_WINDOWS_SHA256,assets:env.ASSETS});
@@ -93,7 +102,8 @@ export default {async fetch(req,env){
     const body=req.method==='GET'||req.method==='HEAD'?undefined:await req.text();
     if(body&&body.length>MAX_COMMAND)return json({error:'Request too large'},413);
     const r=await object(env,cred.uid).fetch(new Request('https://internal'+u.pathname,{method:req.method,headers:h,body}));
-    if(u.pathname==='/api/logout'&&(r.ok||r.status===401)){return new Response(r.body,{status:r.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':cookie(SESSION,'',0)}});}
+    if(u.pathname==='/api/me'&&r.ok){return json({...await r.json(),privateUi:privateUiEnabled(env)});}
+    if(u.pathname==='/api/logout'&&(r.ok||r.status===401)){const response=new Response(r.body,{status:r.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});response.headers.append('Set-Cookie',cookie(SESSION,'',0));response.headers.append('Set-Cookie',cookie(PRIVATE_COOKIE,'',0));return response;}
     return r;
   } catch {return json({error:'Relay temporarily unavailable'},503);}
 }};
