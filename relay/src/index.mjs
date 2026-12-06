@@ -25,7 +25,7 @@ async function authenticate(req,env,url){
   if(req.headers.get('Origin')!==url.origin)return json({error:'Origin rejected'},403);
   let body;try{body=await readSmallJson(req);}catch{return json({error:'Invalid request'},400);}
   const op=url.pathname.split('/').pop(),email=normalizeEmail(body?.email),password=body?.password;
-  if(!email||!validPassword(password)||(op==='reset'&&!validRecovery(body?.recovery)))return json({error:'Enter a valid email, a password of at least 12 characters, and your recovery code if resetting.'},400);
+  if(!email||!validPassword(password)||(op==='reset'&&!validRecovery(body?.recovery)))return json({error:'Enter a valid email, a non-empty password, and your recovery code if resetting.'},400);
   const ip=req.headers.get('CF-Connecting-IP')||'unknown';
   const throttle=object(env,'auth-rate:'+sha256(ip));
   const allowed=await throttle.fetch('https://internal/auth-limit',{method:'POST',body:JSON.stringify({op})});

@@ -121,7 +121,7 @@ class _ConsoleState extends State<Console>{
         TextField(controller:recovery,enabled:!authBusy,obscureText:true,decoration:const InputDecoration(labelText:'Recovery code',border:OutlineInputBorder())),
         const SizedBox(height:12),
       ],
-      TextField(controller:password,enabled:!authBusy,obscureText:true,autofillHints:[creating||resetting?AutofillHints.newPassword:AutofillHints.password],decoration:InputDecoration(labelText:resetting?'New password':'Password',helperText:creating||resetting?'At least 12 characters':null,border:const OutlineInputBorder()),onSubmitted:(_){if(!loading&&!authBusy)unawaited(submitEmail());}),
+      TextField(controller:password,enabled:!authBusy,obscureText:true,autofillHints:[creating||resetting?AutofillHints.newPassword:AutofillHints.password],decoration:InputDecoration(labelText:resetting?'New password':'Password',border:const OutlineInputBorder()),onSubmitted:(_){if(!loading&&!authBusy)unawaited(submitEmail());}),
       if(!creating&&!resetting)Align(alignment:Alignment.centerRight,child:TextButton(onPressed:authBusy?null:()=>setState((){resetting=true;password.clear();}),child:const Text('Forgot password?'))),
       const SizedBox(height:12),
       FilledButton(onPressed:loading||authBusy?null:()=>unawaited(submitEmail()),child:Text(resetting?'Reset password':creating?'Create account':'Sign in')),

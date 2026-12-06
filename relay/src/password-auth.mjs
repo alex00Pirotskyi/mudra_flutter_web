@@ -7,7 +7,7 @@ export function normalizeEmail(value) {
   const email=value.trim().toLowerCase();
   return email.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
-export const validPassword = value => typeof value==='string' && value.length>=12 && Buffer.byteLength(value,'utf8')<=256;
+export const validPassword = value => typeof value==='string' && value.length>=1 && Buffer.byteLength(value,'utf8')<=256;
 export const validRecovery = value => typeof value==='string' && /^[a-f0-9]{64}$/i.test(value);
 export const accountId = email => sha256('mudra-password-v1\n'+email);
 export function equalHex(a,b){
@@ -20,7 +20,7 @@ export function derivePassword(password,salt){
     {N:32768,r:8,p:3,maxmem:64*1024*1024},(err,key)=>err?reject(err):resolve(key.toString('hex'))));
 }
 export async function hashPassword(password){
-  if(!validPassword(password))throw Error('Use at least 12 characters (maximum 256 UTF-8 bytes)');
+  if(!validPassword(password))throw Error('Password must not be empty (maximum 256 UTF-8 bytes)');
   const salt=randomBytes(16).toString('hex');
   return {algorithm:'scrypt-v1',salt,hash:await derivePassword(password,salt)};
 }
