@@ -17,7 +17,7 @@ relay/.deploy-tmp-*/
 *.pfx
 *.p12
 
-# Private local UI checkout and deployment-only access code.
+# Private local UI checkout and obsolete local access files (never commit).
 /.private-mudra-ui/
 /relay/.private-ui-access
 

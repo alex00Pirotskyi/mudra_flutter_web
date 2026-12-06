@@ -1,17 +1,5 @@
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
-const HEX=/^[a-f0-9]{64}$/;
-const ACCOUNT_LIST=/^[a-f0-9]{64}(,[a-f0-9]{64}){0,49}$/;
-export const enabled=env=>typeof env.PRIVATE_UI_ACCOUNT_IDS==='string'&&ACCOUNT_LIST.test(env.PRIVATE_UI_ACCOUNT_IDS)&&typeof env.PRIVATE_UI_REVISION==='string'&&/^[a-f0-9]{40}$/.test(env.PRIVATE_UI_REVISION);
-export const approvedAccount=(env,uid)=>enabled(env)&&typeof uid==='string'&&HEX.test(uid)&&env.PRIVATE_UI_ACCOUNT_IDS.split(',').includes(uid);
-export const privateUiAllowed=(env,uid,strong)=>approvedAccount(env,uid)&&strong===true;
-export const strongPrivatePassword=password=>typeof password==='string'&&Array.from(password).length>=15;
-export function privateUiStatus(env,uid,strong){
-  const privateUi=privateUiAllowed(env,uid,strong);
-  const privateUiNotice=!enabled(env)||privateUi?null:approvedAccount(env,uid)?
-    'Sign in again with a password of at least 15 characters to open the original Mudra app. If needed, use Forgot password with your recovery code.':
-    'This account is not approved for the original Mudra app.';
-  return {privateUi,privateUiNotice};
-}
+export const enabled=env=>typeof env.PRIVATE_UI_REVISION==='string'&&/^[a-f0-9]{40}$/.test(env.PRIVATE_UI_REVISION);
 export function canonicalPath(path){
   let decoded;
   try{decoded=decodeURIComponent(path);}catch{return null;}
@@ -33,12 +21,8 @@ export async function handlePrivateUi(req,env,{session,verifySession}){
     if(isEntry)return redirect('/');
     return new Response('Unauthorized',{status:401,headers});
   }
-  if(!privateUiAllowed(env,verified.uid,verified.strong)){
-    if(isEntry)return redirect('/?account=1');
-    return new Response('Forbidden',{status:403,headers});
-  }
   if(path==='/lab')return redirect('/lab/');
-  // Every private asset requires a live, approved ordinary account session.
+  // Every application asset requires a live ordinary account session.
   if(!path.startsWith('/lab/'))return new Response('Not found',{status:404,headers});
   const asset=await env.ASSETS.fetch(req);
   const h=new Headers(asset.headers);

@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { installerDownload } from './downloads.mjs';
-import {approvedAccount,privateUiStatus,strongPrivatePassword,canonicalPath,privatePath,handlePrivateUi} from './private-ui.mjs';
+import {enabled as privateUiEnabled,canonicalPath,privatePath,handlePrivateUi} from './private-ui.mjs';
 import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateAvailable, canRouteCommand, validateState } from './protocol.mjs';
 import {normalizeEmail,validPassword,validRecovery,accountId,hashPassword,verifyPassword,equalHex,consumeLimit,randomSecret,sha256} from './password-auth.mjs';
 
@@ -18,9 +18,7 @@ const object = (env,uid) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(uid));
 async function verifyBrowserSession(env,token){
   const cred=parseCredential(token);if(!cred)return null;
   const result=await object(env,cred.uid).fetch('https://internal/api/me',{headers:{'x-role':'browser','x-id':cred.id,'x-hash':sha256(cred.secret),'x-account':cred.uid}});
-  if(!result.ok)return null;
-  const data=await result.json();
-  return {uid:cred.uid,strong:data.privateUiStrong===true};
+  return result.ok;
 }
 function safeEqual(a,b){ if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let v=0;for(let i=0;i<a.length;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0;}
 async function readSmallJson(req){
@@ -43,7 +41,7 @@ async function authenticate(req,env,url){
   const result=await object(env,uid).fetch('https://internal/auth-local',{method:'POST',body:JSON.stringify({op,email,password,recovery:op==='reset'?body.recovery.toLowerCase():null})});
   if(!result.ok)return result;
   const saved=await result.json();
-  const response=json({login:email,...(saved.recovery?{recovery:saved.recovery}:{}),expires:saved.expires,...privateUiStatus(env,uid,saved.privateUiStrong)});
+  const response=json({login:email,...(saved.recovery?{recovery:saved.recovery}:{}),expires:saved.expires,privateUi:privateUiEnabled(env)});
   response.headers.append('Set-Cookie',cookie(SESSION,uid+'.'+saved.id+'.'+saved.secret,Math.floor((saved.expires-Date.now())/1000)));
   return response;
 }
@@ -105,7 +103,7 @@ export default {async fetch(req,env){
     const body=req.method==='GET'||req.method==='HEAD'?undefined:await req.text();
     if(body&&body.length>MAX_COMMAND)return json({error:'Request too large'},413);
     const r=await object(env,cred.uid).fetch(new Request('https://internal'+u.pathname,{method:req.method,headers:h,body}));
-    if(u.pathname==='/api/me'&&r.ok){const data=await r.json();return json({login:data.login,...privateUiStatus(env,cred.uid,data.privateUiStrong)});}
+    if(u.pathname==='/api/me'&&r.ok){const data=await r.json();return json({login:data.login,privateUi:privateUiEnabled(env)});}
     if(u.pathname==='/api/logout'&&(r.ok||r.status===401)){const response=new Response(r.body,{status:r.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});response.headers.append('Set-Cookie',cookie(SESSION,'',0));response.headers.append('Set-Cookie',cookie('__Host-mudra_private_ui','',0));return response;}
     return r;
   } catch {return json({error:'Relay temporarily unavailable'},503);}
@@ -162,17 +160,13 @@ export class AccountRelay extends DurableObject {
         if(!limit.allowed)return json({error:'Too many attempts. Try again in 15 minutes.'},429);
         await store.put('auth-attempts',limit.record);
         const account=await store.get('account');
-        const isApproved=approvedAccount(this.env,accountId(email));
-        const privateUiStrong=strongPrivatePassword(password);
         let newRecovery;
         if(op==='register'){
           if(account)return json({error:'Account already exists. Sign in or reset your password.'},409);
-          if(isApproved)return json({error:'Approved accounts must already exist. Contact the deployment administrator.'},403);
           newRecovery=randomSecret();
           await store.put('account',{email,password:await hashPassword(password),recoveryHash:sha256(newRecovery)});
         }else if(op==='reset'){
           if(!account||!validRecovery(recovery)||!equalHex(sha256(recovery),account.recoveryHash))return json({error:'Invalid email or recovery code.'},401);
-          if(isApproved&&!privateUiStrong)return json({error:'Use a password of at least 15 characters for the original Mudra app.'},400);
           newRecovery=randomSecret();
           const next={...account,password:await hashPassword(password),recoveryHash:sha256(newRecovery)};
           // Reset revokes old browser sessions and gateway credentials, including sockets.
@@ -192,9 +186,9 @@ export class AccountRelay extends DurableObject {
         for(const [key,value] of sessions){if(value.expires<=now)await store.delete(key);else count++;}
         if(count>=128)return json({error:'Too many sessions'},429);
         const id=crypto.randomUUID(),secret=randomSecret(),expires=Date.now()+SESSION_MS;
-        await store.put('s:'+id,{id,hash:sha256(secret),expires,login:email,privateUiStrong});
+        await store.put('s:'+id,{id,hash:sha256(secret),expires,login:email});
         await store.delete('auth-attempts');
-        return json({id,secret,expires,privateUiStrong,...(newRecovery?{recovery:newRecovery}:{})});
+        return json({id,secret,expires,...(newRecovery?{recovery:newRecovery}:{})});
       });
     }
     if(!await store.get('account'))return json({error:'Sign in or pair gateway'},401);
@@ -229,7 +223,7 @@ export class AccountRelay extends DurableObject {
       });
       if(result.ok)await this.broadcastList();return result;
     }
-    if(path==='/api/me'&&req.method==='GET')return json({login:rec.login,privateUiStrong:rec.privateUiStrong===true});
+    if(path==='/api/me'&&req.method==='GET')return json({login:rec.login});
     if(path==='/api/gateways'&&req.method==='GET')return json({gateways:await this.list()});
     if(path==='/api/gateways'&&req.method==='POST'){
       const gateways=await store.list({prefix:'g:'});
