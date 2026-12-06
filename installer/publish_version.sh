@@ -5,6 +5,7 @@ revision="${GITHUB_SHA:?missing GITHUB_SHA}"
 [[ "$revision" =~ ^[a-f0-9]{40}$ ]] || exit 1
 case "$platform" in
   windows|windows-signed) source=dist/MudraBridgeSetup.exe; name="MudraBridgeSetup-${revision:0:12}.exe";;
+  windows-test-signed) source=dist/MudraBridgeSetup.exe; name="MudraBridgeSetup-test-signed-${revision:0:12}.exe";;
   macos) source=dist/MudraBridge-macOS.dmg; name="MudraBridge-macOS-${revision:0:12}.dmg";;
   *) exit 1;;
 esac
@@ -25,4 +26,5 @@ notes="Build ${revision:0:12}; source commit $revision. Installation checks do n
 if [[ "$platform" == windows ]]; then notes="$notes Unsigned proof-of-concept installer."; fi
 if [[ "$platform" == macos ]]; then notes="$notes Developer ID signed and notarized."; fi
 if [[ "$platform" == windows-signed ]]; then notes="$notes Authenticode signed and timestamped."; fi
+if [[ "$platform" == windows-test-signed ]]; then notes="$notes Self-signed test certificate; not a publicly trusted publisher. SmartScreen warnings can still occur."; fi
 gh release create "$tag" "publish/$name" "publish/$name.sha256" --target "$revision" --prerelease --title "Mudra Bridge $platform ${revision:0:12}" --notes "$notes"

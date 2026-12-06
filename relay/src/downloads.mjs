@@ -2,6 +2,7 @@ const base='https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/downlo
 const platforms={
   windows:{prefix:'MudraBridgeSetup',extension:'.exe'},
   'windows-signed':{prefix:'MudraBridgeSetup',extension:'.exe'},
+  'windows-test-signed':{prefix:'MudraBridgeSetup-test-signed',extension:'.exe'},
   macos:{prefix:'MudraBridge-macOS',extension:'.dmg'}
 };
 export const validRevision=s=>typeof s==='string'&&/^[a-f0-9]{40}$/.test(s);
@@ -27,13 +28,13 @@ export async function installerDownload(request,revision,fetchAsset=fetch){
   const path=new URL(request.url).pathname;
   if(!['HEAD','GET'].includes(request.method))return fail('Method not allowed',405);
   if(path==='/download/status'){
-    const result=await Promise.all(['windows','macos','windows-signed'].map(async platform=>{
+    const result=await Promise.all(['windows','macos','windows-signed','windows-test-signed'].map(async platform=>{
       const asset=assetFor(platform,revision);
       return [platform,{filename:asset.filename,path:asset.path,status:await ready(asset,fetchAsset)}];
     }));
     return Response.json({revision,build:revision.slice(0,12),installers:Object.fromEntries(result)},{headers:common});
   }
-  const match=path.match(/^\/download\/(windows|windows-signed|macos)(?:\/([a-f0-9]{40}))?$/);
+  const match=path.match(/^\/download\/(windows|windows-signed|windows-test-signed|macos)(?:\/([a-f0-9]{40}))?$/);
   if(!match)return fail('Unknown installer',404);
   if(match[2]&&match[2]!==revision)return fail('Website version changed. Refresh and try again.',409);
   const asset=assetFor(match[1],revision);

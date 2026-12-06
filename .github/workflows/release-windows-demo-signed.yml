@@ -1,0 +1,64 @@
+name: Release self-signed Windows demo
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mudra-windows-self-signed-demo
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    environment: windows-demo-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter create --platforms=windows --project-name mudra_bridge .
+        working-directory: bridge
+      - run: flutter pub get
+        working-directory: bridge
+      - run: flutter test test/discovery_test.dart
+        working-directory: bridge
+      - run: flutter build windows --release --dart-define=BRIDGE_REVISION=$env:GITHUB_SHA
+        working-directory: bridge
+      - name: Sign application, installer and uninstaller; verify and test
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_DEMO_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_DEMO_PFX_PASSWORD }}
+        run: ./installer/sign_windows.ps1 -SelfSignedDemo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudra-bridge-windows-test-signed
+          path: |
+            dist/MudraBridgeSetup.exe
+            dist/MudraBridgeSetup.sha256
+          if-no-files-found: error
+  publish:
+    needs: signed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-windows-test-signed
+          path: dist
+      - name: Publish versioned self-signed demo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum -c MudraBridgeSetup.sha256)
+          bash installer/publish_version.sh windows-test-signed

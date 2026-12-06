@@ -34,7 +34,7 @@ test('readiness reports exact version and each platform separately',async()=>{
   assert.equal(m.installers.windows.path,'/download/windows/'+rev);
 });
 test('Mac and signed Windows use separate revision-specific release tags',async()=>{
-  for(const p of ['macos','windows-signed']){
+  for(const p of ['macos','windows-signed','windows-test-signed']){
     const r=await installerDownload(req('/download/'+p),rev,async(url)=>{
       assert.ok(url.includes('/bridge-'+p+'-'+rev+'/'));return binary();
     });
@@ -46,4 +46,11 @@ test('reject HTML, unknown routes and upstream errors',async()=>{
   assert.equal(r.status,503);
   assert.equal((await installerDownload(req('/download/other'),rev)).status,404);
   assert.equal((await installerDownload(req('/download/windows'),rev,async()=>{throw Error('unreachable')})).status,503);
+});
+
+test('self-signed demo uses a distinct versioned attachment',async()=>{
+  const r=await installerDownload(req('/download/windows-test-signed/'+rev),rev,async(url)=>{
+    assert.ok(url.endsWith('/bridge-windows-test-signed-'+rev+'/MudraBridgeSetup-test-signed-0123456789ab.exe'));return binary();
+  });
+  assert.equal(r.headers.get('Content-Disposition'),'attachment; filename="MudraBridgeSetup-test-signed-0123456789ab.exe"');
 });

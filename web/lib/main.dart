@@ -152,7 +152,7 @@ class _ConsoleState extends State<Console>{
       setState((){
         releaseRevision=rev;
         releases.clear();
-        for(final p in ['windows','macos','windows-signed']){
+        for(final p in ['windows','macos','windows-signed','windows-test-signed']){
           final entry=data[p];
           if(entry is Map<String,dynamic>)releases[p]=entry;
         }
@@ -160,6 +160,8 @@ class _ConsoleState extends State<Console>{
     }catch(_){if(mounted)setState(()=>releases.clear());}
     finally{checkingRelease=false;}
   }
+  String get windowsPlatform=>releases['windows-signed']?['status']=='ready'?'windows-signed':releases['windows-test-signed']?['status']=='ready'?'windows-test-signed':'windows';
+  String get windowsSignature=>windowsPlatform=='windows-signed'?'signed publisher':windowsPlatform=='windows-test-signed'?'self-signed test certificate':'unsigned demo';
   String get releaseLabel=>releaseRevision?.substring(0,12)??'Checking release';
   String releaseStatus(String platform){
     final state=releases[platform]?['status'];
@@ -189,13 +191,13 @@ class _ConsoleState extends State<Console>{
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
     if(pairId==null)Wrap(spacing:12,runSpacing:8,children:[
-      FilledButton.icon(onPressed:installerBusy||releases['windows']?['status']!='ready'?null:()=>unawaited(downloadInstaller('windows')),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge (demo)')),
+      FilledButton.icon(onPressed:installerBusy||releases[windowsPlatform]?['status']!='ready'?null:()=>unawaited(downloadInstaller(windowsPlatform)),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge')),
       FilledButton.icon(onPressed:installerBusy||releases['macos']?['status']!='ready'?null:()=>unawaited(downloadInstaller('macos')),icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
     ]),
     if(pairId==null)const Padding(padding:EdgeInsets.only(top:8,bottom:16),child:Text('Install the bridge only on the computer near your Mudra.')),
-    if(pairId==null)Text('Windows: ${releaseStatus('windows')} · unsigned demo'),
+    if(pairId==null)Text('Windows: ${releaseStatus(windowsPlatform)} · $windowsSignature'),
     if(pairId==null)Text('macOS: ${releaseStatus('macos')}'),
-    if(pairId==null&&releases['windows-signed']?['status']=='ready')TextButton(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('windows-signed')),child:const Text('Download signed Windows installer')),
+    if(pairId==null&&windowsPlatform=='windows-test-signed')const Text('The demo certificate is not publicly trusted. Windows security warnings may still appear.'),
     if(pairId==null)const SizedBox(height:8),
     if(pairId==null&&installerNotice!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:Text(installerNotice!)),
     if(loading)const Center(child:Padding(padding:EdgeInsets.all(24),child:CircularProgressIndicator())),
