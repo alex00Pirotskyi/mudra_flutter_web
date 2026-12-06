@@ -1,0 +1,33 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$release = Join-Path $root 'bridge\build\windows\x64\runner\Release'
+$dist = Join-Path $root 'dist'
+if (-not (Test-Path (Join-Path $release 'mudra_bridge.exe'))) { throw 'Build the Windows bridge first.' }
+if (-not (Test-Path (Join-Path $release 'flutter_windows.dll'))) { throw 'Missing Flutter engine.' }
+if (-not (Test-Path (Join-Path $release 'data\icudtl.dat'))) { throw 'Missing Flutter data.' }
+
+# Bundle the app-local, redistributable x64 C++ runtime from Visual Studio.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'Visual Studio C++ toolchain not found.' }
+$redist = Join-Path $vs 'VC\Redist\MSVC'
+$crt = Get-ChildItem $redist -Directory | Sort-Object { [version]$_.Name } -Descending | ForEach-Object {
+  Get-ChildItem (Join-Path $_.FullName 'x64') -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue
+} | Select-Object -First 1
+if (-not $crt) { throw 'Visual C++ redistributable files not found.' }
+Copy-Item (Join-Path $crt.FullName '*.dll') -Destination $release -Force
+foreach ($dll in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+  if (-not (Test-Path (Join-Path $release $dll))) { throw "Missing runtime $dll" }
+}
+
+$iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+if ($iscc) { $compiler = $iscc.Source }
+else {
+  $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+  if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 to create the installer.' }
+}
+& $compiler (Join-Path $PSScriptRoot 'mudra_bridge.iss')
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed: $LASTEXITCODE" }
+$setup = Join-Path $dist 'MudraBridgeSetup.exe'
+if (-not (Test-Path $setup)) { throw 'Setup executable not created.' }
+Get-FileHash $setup -Algorithm SHA256

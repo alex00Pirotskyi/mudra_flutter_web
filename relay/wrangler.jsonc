@@ -9,7 +9,8 @@
     "run_worker_first": [
       "/api/*",
       "/auth/*",
-      "/ws/*"
+      "/ws/*",
+      "/download/*"
     ]
   },
   "durable_objects": {

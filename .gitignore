@@ -10,3 +10,5 @@
 **/ephemeral/
 relay/.deploy.env
 relay/.deploy-tmp-*/
+
+/dist/

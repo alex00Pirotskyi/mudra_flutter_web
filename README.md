@@ -39,7 +39,7 @@ For already-built assets, run `make deploy-only`. For a Windows native bridge bu
 
 ### Connect a device
 
-1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users download the [public Windows demo ZIP](https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/windows-demo/MudraBridge-Windows.zip) after a successful main CI build publishes it. No GitHub account is needed. Extract the whole folder and open `mudra_bridge.exe`. The demo is unsigned.
+1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users open [Mudra Web](https://mudra-web.alex-pirotskiy.workers.dev/) and click **Install Windows Bridge**, then run `MudraBridgeSetup.exe`. The website redirects to the public GitHub Release asset, published after successful CI, so no GitHub account or ZIP extraction is needed. Setup installs per user, creates Start menu and desktop shortcuts, and offers to launch the bridge. The demo is unsigned and Windows may display a SmartScreen warning.
 2. Click Sign in with browser, sign in or register, match the confirmation code and click Link computer. The bridge connects automatically and remembers the account. The hosted relay URL is built in. Override for another environment at build time with `--dart-define=RELAY_URL=https://your-host`.
 3. Select your nearby Mudra using Connect & allow control. This explicitly approves remote writes; you can disable writes locally at any time.
 4. Open the website on any computer and sign in to the same account. Claim the gateway and select the connected device. Keep the bridge running on the Bluetooth host.
@@ -58,4 +58,4 @@ Verify login, account isolation and actual device communication before using rea
 
 ## Verification
 
-`make test` installs relay dependencies and runs protocol validation and password hashing and authentication utility tests. GitHub CI also syntax-checks the relay and compiles Flutter Web and Windows bridge. Cloudflare integration tests, rate-limit hardening, credential rotation UX, hardware streaming tests, and independent security review are required before production.
+`make test` installs relay dependencies and runs protocol validation and password hashing and authentication utility tests. GitHub CI also syntax-checks the relay, compiles Flutter Web and Windows bridge, builds an Inno Setup executable with the app-local Visual C++ runtime, and smoke-tests installation and uninstallation before publishing. Cloudflare integration tests, rate-limit hardening, credential rotation UX, hardware streaming tests, and independent security review are required before production.
