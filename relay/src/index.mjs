@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
-import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, allowedAccount, validateState } from './protocol.mjs';
+import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, validateState } from './protocol.mjs';
+import { accessConfig, verifyAccessToken } from './access-auth.mjs';
 
 const SESSION = '__Host-mudra_session';
-const OAUTH = '__Host-mudra_oauth';
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const GATEWAY_MS = 90 * 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
@@ -13,43 +13,33 @@ const json = (v, status = 200) => Response.json(v, {status, headers: {'Cache-Con
 const cookie = (name, val, age) => name+'='+val+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age;
 const readCookie = (req, key) => (req.headers.get('Cookie') || '').split(';').map(v=>v.trim()).find(v=>v.startsWith(key+'='))?.slice(key.length+1);
 const redirect = (url, cookies=[]) => { const h=new Headers({Location:url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}); for(const c of cookies)h.append('Set-Cookie',c); return new Response(null,{status:302,headers:h}); };
-const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const object = (env,uid) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(uid));
 function safeEqual(a,b){ if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let v=0;for(let i=0;i<a.length;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0;}
-async function oauth(req,env,url){
-  if(!env.GITHUB_CLIENT_ID||!env.GITHUB_CLIENT_SECRET||!env.GITHUB_ALLOWED_IDS)return json({error:'Administrator must configure OAuth and the account allowlist'},503);
-  if(url.pathname==='/auth/login'){
-    const state=random(), verifier=random();
-    const challenge=b64url(await crypto.subtle.digest('SHA-256',encoder.encode(verifier)));
-    const dest=new URL('https://github.com/login/oauth/authorize');
-    dest.search=new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,redirect_uri:url.origin+'/auth/callback',state,code_challenge:challenge,code_challenge_method:'S256'}).toString();
-    return redirect(dest.toString(),[cookie(OAUTH,state+'.'+verifier,600)]);
-  }
-  const saved=readCookie(req,OAUTH)?.split('.');
-  const state=url.searchParams.get('state'),code=url.searchParams.get('code');
-  if(!saved||saved.length!==2||!safeEqual(state,saved[0])||!code)return json({error:'Invalid or expired OAuth state'},400);
-  const tokenRes=await fetch('https://github.com/login/oauth/access_token',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:env.GITHUB_CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,code,redirect_uri:url.origin+'/auth/callback',code_verifier:saved[1]})});
-  const token=await tokenRes.json();
-  if(!tokenRes.ok||!token.access_token)return json({error:'OAuth exchange failed'},401);
-  const profileRes=await fetch('https://api.github.com/user',{headers:{Authorization:'Bearer '+token.access_token,'User-Agent':'Mudra-Web',Accept:'application/vnd.github+json'}});
-  const profile=await profileRes.json();const uid=String(profile.id);
-  if(!profileRes.ok||!allowedAccount(uid,env.GITHUB_ALLOWED_IDS))return json({error:'Account not authorized'},403);
-  const sid=crypto.randomUUID(),secret=random(),expires=Date.now()+SESSION_MS;
-  const result=await object(env,uid).fetch('https://internal/session',{method:'POST',body:JSON.stringify({id:sid,hash:await digest(secret),expires,login:String(profile.login).slice(0,100)})});
+async function login(req,env,url){
+  let config;try{config=accessConfig(env.ACCESS_TEAM_DOMAIN,env.ACCESS_AUD);}catch{return json({error:'Administrator must configure email sign-in'},503);}
+  // Only this path is protected by the hostname/path-specific Access policy.
+  // A caller-supplied identity header is never sufficient: validate the signed JWT.
+  let user;try{user=await verifyAccessToken(req.headers.get('Cf-Access-Jwt-Assertion'),config);}catch{return json({error:'Email sign-in required. Check the Cloudflare Access policy for /auth/login.'},403);}
+  const uid=await digest(config.issuer+'\n'+user.subject);
+  const sid=crypto.randomUUID(),secret=random(),expires=Math.min(Date.now()+SESSION_MS,user.expires);
+  const age=Math.floor((expires-Date.now())/1000);
+  if(age<=0)return json({error:'Sign-in expired'},403);
+  const result=await object(env,uid).fetch('https://internal/session',{method:'POST',body:JSON.stringify({id:sid,hash:await digest(secret),expires,login:user.email})});
   if(!result.ok)return json({error:'Session setup failed'},503);
-  return redirect(url.origin+'/',[cookie(SESSION,uid+'.'+sid+'.'+secret,SESSION_MS/1000),cookie(OAUTH,'',0)]);
+  return redirect(url.origin+'/',[cookie(SESSION,uid+'.'+sid+'.'+secret,age)]);
 }
 export default {async fetch(req,env){
   const u=new URL(req.url);
   try {
-    if(req.method==='GET'&&(u.pathname==='/auth/login'||u.pathname==='/auth/callback'))return await oauth(req,env,u);
+    if(req.method==='GET'&&u.pathname==='/auth/login')return await login(req,env,u);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
     if(gateway && req.headers.get('Origin'))return json({error:'Native gateway only'},403);
     if(!gateway&&(u.pathname==='/ws/browser'||req.method!=='GET')&&req.headers.get('Origin')!==u.origin)return json({error:'Origin rejected'},403);
     const token=gateway?(req.headers.get('Authorization')||'').replace(/^Bearer /,''):readCookie(req,SESSION);
     const cred=parseCredential(token);
-    if(!cred||!allowedAccount(cred.uid,env.GITHUB_ALLOWED_IDS))return json({error:'Sign in or pair gateway'},401);
+    if(!cred)return json({error:'Sign in or pair gateway'},401);
+    try{accessConfig(env.ACCESS_TEAM_DOMAIN,env.ACCESS_AUD);}catch{return json({error:'Administrator must configure email sign-in'},503);}
     const h=new Headers();h.set('x-role',gateway?'gateway':'browser');h.set('x-id',cred.id);h.set('x-hash',await digest(cred.secret));h.set('x-account',cred.uid);
     if(req.headers.get('Upgrade')?.toLowerCase()==='websocket')h.set('Upgrade','websocket');
     const body=req.method==='GET'||req.method==='HEAD'?undefined:await req.text();
@@ -64,7 +54,7 @@ export class AccountRelay extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.ctx=ctx;}
   async fetch(req){
     const path=new URL(req.url).pathname, store=this.ctx.storage;
-    // This endpoint is reachable only by the trusted Worker after OAuth.
+    // This endpoint is reachable only by the trusted Worker after validated Access login.
     if(path==='/session'&&req.method==='POST'){
       const s=await req.json();
       // Bound persistent session registry and prune expired sessions.

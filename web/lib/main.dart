@@ -73,7 +73,7 @@ class _ConsoleState extends State<Console>{
   @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();name.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
-    if(!signedIn)...[const Text('Connect a nearby device to your native bridge, then manage it from this browser.'),const SizedBox(height:20),FilledButton(onPressed:loading?null:()=>navigate('/auth/login'.toJS),child:const Text('Sign in with GitHub'))],
+    if(!signedIn)...[const Text('Connect a nearby device to your native bridge, then manage it from this browser.'),const SizedBox(height:20),FilledButton(onPressed:loading?null:()=>navigate('/auth/login'.toJS),child:const Text('Sign in with email'))],
     if(signedIn)...[
       Text('Gateways',style:Theme.of(context).textTheme.titleLarge),
       Row(children:[Expanded(child:TextField(controller:name,decoration:const InputDecoration(labelText:'New gateway name'))),const SizedBox(width:12),FilledButton(onPressed:()=>unawaited(register()),child:const Text('Add gateway'))]),

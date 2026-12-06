@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: relay
       - run: node --test relay/test/*.test.mjs
       - run: node --check relay/src/index.mjs
   web:

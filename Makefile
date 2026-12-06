@@ -8,7 +8,7 @@ help:
 	@echo "make web             Build Flutter Web release"
 	@echo "make bridge-windows  Build native Windows bridge (Windows host only)"
 
-test:
+test: relay-deps
 	node --test relay/test/*.test.mjs
 	node --check relay/src/index.mjs
 	node --check scripts/deploy.mjs
