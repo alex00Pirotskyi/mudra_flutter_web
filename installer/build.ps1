@@ -43,7 +43,7 @@ if ($LocalDemo) {
   $thumb = $env:MUDRA_SIGN_THUMBPRINT
   if (-not $signtool -or -not (Test-Path $signtool) -or $thumb -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Local signing tool and certificate required.' }
   function Sign-LocalDemo([string]$file) {
-    & $signtool sign /fd SHA256 /sha1 $thumb /tr https://timestamp.digicert.com /td SHA256 $file
+    & $signtool sign /fd SHA256 /sha1 $thumb /tr http://timestamp.digicert.com /td SHA256 $file
     if ($LASTEXITCODE -ne 0) { throw "Signing failed: $file" }
     $signature = Get-AuthenticodeSignature -FilePath $file
     # Self-signed publisher trust is not established. Do not install a root or
@@ -69,13 +69,13 @@ if ($Signed) {
     $existing = Get-AuthenticodeSignature -FilePath $target.FullName
     $own = $target.Name -eq 'mudra_bridge.exe' -or $existing.Status -ne 'Valid'
     if ($own) {
-      & $signtool sign /fd SHA256 /sha1 $thumb /tr https://timestamp.digicert.com /td SHA256 $target.FullName
+      & $signtool sign /fd SHA256 /sha1 $thumb /tr http://timestamp.digicert.com /td SHA256 $target.FullName
       if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($target.FullName)" }
     }
     Assert-TrustedSignature $target.FullName $own
   }
   # Inno signs setup, temporary setup copies and the uninstaller.
-  $command = '/Smudra=$q' + $signtool + '$q sign /fd SHA256 /sha1 ' + $thumb + ' /tr https://timestamp.digicert.com /td SHA256 $f'
+  $command = '/Smudra=$q' + $signtool + '$q sign /fd SHA256 /sha1 ' + $thumb + ' /tr http://timestamp.digicert.com /td SHA256 $f'
   & $compiler $revisionArg '/DSignedRelease' $command (Join-Path $PSScriptRoot 'mudra_bridge.iss')
 } else {
   & $compiler $revisionArg (Join-Path $PSScriptRoot 'mudra_bridge.iss')
