@@ -123,3 +123,7 @@ The native application now has one primary action: **Sign in with browser** befo
 ### Native bridge tests
 
 The build and release workflows run the two maintained test files explicitly: `flutter test test/discovery_test.dart test/bridge_screen_test.dart` from `bridge/`. Flutter platform generation can create a default `test/widget_test.dart` for an unrelated starter application; that generated test is not part of this project. Existing local files are not deleted. Both the actual discovery and minimal interface tests remain mandatory before a local installer deployment or CI release.
+
+### Repeatable private UI builds
+
+The ignored `.private-mudra-ui/` clone is a Git object cache only. `make deploy` creates a fresh temporary Git worktree from the pinned private UI commit, runs Flutter there, stages only the compiled web assets, then removes that temporary worktree. Existing cache working-tree changes, staged edits, untracked files and the private access code are preserved. No manual reset or clean is required after failed builds. Regression tests exercise dirty-cache and failed-build scenarios on Linux and Windows without needing private repository credentials.

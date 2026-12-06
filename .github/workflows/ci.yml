@@ -40,6 +40,11 @@ jobs:
       - name: Test local certificate lookup using Windows PowerShell
         shell: powershell
         run: ./installer/test-local-certificate.ps1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test isolated private UI checkout on Windows
+        run: node --test relay/test/private-ui-build.test.mjs
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

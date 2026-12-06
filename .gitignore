@@ -20,3 +20,5 @@ relay/.deploy-tmp-*/
 # Private local UI checkout and deployment-only access code.
 /.private-mudra-ui/
 /relay/.private-ui-access
+
+/.private-mudra-build-*/
