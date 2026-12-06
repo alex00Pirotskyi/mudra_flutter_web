@@ -11,7 +11,7 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'Visual Studio C++ toolchain not found.' }
 $redist = Join-Path $vs 'VC\Redist\MSVC'
-$crt = Get-ChildItem $redist -Directory | Sort-Object { [version]$_.Name } -Descending | ForEach-Object {
+$crt = Get-ChildItem $redist -Directory | Where-Object { $_.Name -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object {
   Get-ChildItem (Join-Path $_.FullName 'x64') -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue
 } | Select-Object -First 1
 if (-not $crt) { throw 'Visual C++ redistributable files not found.' }
@@ -24,7 +24,13 @@ $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($iscc) { $compiler = $iscc.Source }
 else {
   $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-  if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 to create the installer.' }
+  if (-not (Test-Path $compiler)) {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+      & choco install innosetup -y --no-progress
+      if ($LASTEXITCODE -ne 0) { throw 'Could not install Inno Setup.' }
+    }
+    if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 to create the installer.' }
+  }
 }
 & $compiler (Join-Path $PSScriptRoot 'mudra_bridge.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed: $LASTEXITCODE" }
