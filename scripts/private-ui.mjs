@@ -1,6 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {createHash,randomBytes} from 'node:crypto';
-import {existsSync,readFileSync,writeFileSync,rmSync,cpSync,readdirSync,statSync,mkdtempSync} from 'node:fs';
+import {existsSync,rmSync,cpSync,readdirSync,statSync,mkdtempSync} from 'node:fs';
 import {join} from 'node:path';
 
 const revision='500dac9398e11bca9eddde8a9a1fe8ca7819ca69';
@@ -47,7 +46,6 @@ function checkFiles(dir){
 export function stagePrivateUi(root){
   const checkout=join(root,'.private-mudra-ui');
   const output=join(root,'web','build','web','lab');
-  const file=join(root,'relay','.private-ui-access');
   rmSync(output,{recursive:true,force:true});
   if(!existsSync(join(checkout,'.git'))){
     console.log('Fetching private MudraFlutter UI using your existing Git credentials.');
@@ -69,10 +67,6 @@ export function stagePrivateUi(root){
     cpSync(built,output,{recursive:true});
     checkFiles(output);
   });
-  // Keep source checkout, access code and private keys out of deployed assets.
-  if(!existsSync(file))writeFileSync(file,randomBytes(32).toString('hex')+'\n',{mode:0o600,flag:'wx'});
-  const code=readFileSync(file,'utf8').trim();
-  if(!/^[a-f0-9]{64}$/.test(code))throw Error('Invalid private UI access code file');
-  console.log('Private workspace staged. Your one-time browser access code is stored locally in relay/.private-ui-access (keep it private).');
-  return {hash:createHash('sha256').update(code).digest('hex'),revision};
+  console.log('Original MudraFlutter workspace staged.');
+  return {revision};
 }

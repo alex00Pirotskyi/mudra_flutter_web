@@ -22,3 +22,5 @@ relay/.deploy-tmp-*/
 /relay/.private-ui-access
 
 /.private-mudra-build-*/
+
+/relay/.private-ui-accounts

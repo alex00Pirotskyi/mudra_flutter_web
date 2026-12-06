@@ -16,7 +16,7 @@ class _ConsoleState extends State<Console>{
   final entries=<String>[],gateways=<Map<String,dynamic>>[],notifications=<Map<String,dynamic>>[];
   final pending=<String>{};
   final deviceActions=<String,Map<String,String>>{};
-  String? connectionNotice; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
+  String? connectionNotice,privateUiNotice; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
   bool authBusy=false,creating=false,resetting=false,pairBusy=false,privateUi=false;
   final accountMode=Uri.base.queryParameters['account']=='1';
   bool openPrivate(){if(privateUi&&signedIn&&pairId==null&&!accountMode){browser.window.location.replace('/lab/');return true;}return false;}
@@ -35,7 +35,7 @@ class _ConsoleState extends State<Console>{
     try{
       final r=await http.get(api('/api/me')).timeout(const Duration(seconds:15));
       if(!mounted)return;
-      if(r.statusCode==200){final data=jsonDecode(r.body);setState((){login=data['login'];privateUi=data['privateUi']==true;signedIn=true;loading=false;});if(openPrivate())return;connect();if(pairId!=null&&pairInfo==null&&!pairBusy)unawaited(loadPair());}
+      if(r.statusCode==200){final data=jsonDecode(r.body);setState((){login=data['login'];privateUi=data['privateUi']==true;privateUiNotice=data['privateUiNotice']?.toString();signedIn=true;loading=false;});if(openPrivate())return;connect();if(pairId!=null&&pairInfo==null&&!pairBusy)unawaited(loadPair());}
       else{clearConnection();setState((){loading=false;status=r.statusCode==401?'Sign in to your account':'Service unavailable (${r.statusCode})';});}
     }catch(_){if(mounted)setState((){loading=false;status='Relay unavailable';});}
   }
@@ -62,7 +62,7 @@ class _ConsoleState extends State<Console>{
           ])),actions:[FilledButton(onPressed:saved?()=>Navigator.of(c).pop():null,child:const Text('Continue'))]))));
       }
       if(!mounted)return;
-      setState((){login=data['login'];privateUi=data['privateUi']==true;signedIn=true;creating=false;resetting=false;status='Connecting relay';});if(openPrivate())return;connect();if(pairId!=null)unawaited(loadPair());
+      setState((){login=data['login'];privateUi=data['privateUi']==true;privateUiNotice=data['privateUiNotice']?.toString();signedIn=true;creating=false;resetting=false;status='Connecting relay';});if(openPrivate())return;connect();if(pairId!=null)unawaited(loadPair());
     }catch(_){if(mounted)setState(()=>status='Could not complete the request. Try again.');}
     finally{password.clear();recovery.clear();if(mounted)setState(()=>authBusy=false);}
   }
@@ -252,6 +252,7 @@ class _ConsoleState extends State<Console>{
       if(authBusy)const LinearProgressIndicator(),
     ]))))),
     if(signedIn)...[
+      if(privateUiNotice!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:Text(privateUiNotice!)),
       if(pairId!=null)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('Link this computer',style:Theme.of(context).textTheme.titleLarge),
         if(pairInfo!=null)...[Text(pairInfo!['name'].toString()),Text('Code: '+pairInfo!['code'].toString()),const Text('Check that the code matches Mudra Bridge on your computer. Linking allows this account to discover, connect to and control nearby Mudra bands through that computer.'),],
