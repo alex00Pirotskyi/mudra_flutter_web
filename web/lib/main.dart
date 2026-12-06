@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -13,91 +11,48 @@ class Console extends StatefulWidget {
 }
 class _ConsoleState extends State<Console>{
   final name=TextEditingController(text:'My workstation'),service=TextEditingController(),characteristic=TextEditingController(),command=TextEditingController();
-  final email=TextEditingController(),password=TextEditingController();
+  final email=TextEditingController(),password=TextEditingController(),recovery=TextEditingController();
   final entries=<String>[],gateways=<Map<String,dynamic>>[],notifications=<Map<String,dynamic>>[];
-  final pending=<String>{}; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh,sessionRefresh;
-  StreamSubscription<User?>? authSubscription;
-  bool authReady=false,authBusy=false,creating=false,verifyRequired=false,sessionBusy=false;
-  String? sessionUid;
-  int authEpoch=0;
+  final pending=<String>{}; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
+  bool authBusy=false,creating=false,resetting=false;
   String? login,claimed,device;String status='Checking session';int counter=0,frames=0,drops=0;bool signedIn=false,withResponse=true,loading=true,disposed=false;
   @override void initState(){super.initState();unawaited(init());refresh=Timer.periodic(const Duration(milliseconds:100),(_){if(mounted&&claimed!=null)setState((){});});}
   Uri api(String path)=>Uri.base.resolve(path);
   Future<void> init()async{
     try{
-      final r=await http.get(api('/auth/config')).timeout(const Duration(seconds:15));
-      if(r.statusCode!=200)throw StateError('Authentication configuration unavailable');
-      final c=jsonDecode(r.body) as Map<String,dynamic>;
-      await Firebase.initializeApp(options:FirebaseOptions(apiKey:c['apiKey'],appId:c['appId'],messagingSenderId:c['messagingSenderId'],projectId:c['projectId'],authDomain:c['authDomain'],storageBucket:c['storageBucket'],measurementId:c['measurementId']));
-      await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
+      final r=await http.get(api('/api/me')).timeout(const Duration(seconds:15));
       if(!mounted)return;
-      setState((){authReady=true;loading=false;status='Sign in to your account';});
-      authSubscription=FirebaseAuth.instance.authStateChanges().listen((u){authEpoch++;unawaited(syncSession());},onError:(_){if(mounted)setState(()=>status='Authentication unavailable');});
-      sessionRefresh=Timer.periodic(const Duration(minutes:30),(_)=>unawaited(syncSession(force:true)));
-    }catch(_){if(mounted)setState((){loading=false;status='Authentication is not configured or unavailable.';});}
+      if(r.statusCode==200){setState((){login=jsonDecode(r.body)['login'];signedIn=true;loading=false;});connect();}
+      else{clearConnection();setState((){loading=false;status=r.statusCode==401?'Sign in to your account':'Service unavailable (${r.statusCode})';});}
+    }catch(_){if(mounted)setState((){loading=false;status='Relay unavailable';});}
   }
   void clearConnection(){
     retry?.cancel();final old=ws;ws=null;subscription?.cancel();old?.sink.close();
-    claimed=null;device=null;pending.clear();gateways.clear();notifications.clear();entries.clear();frames=0;drops=0;signedIn=false;sessionUid=null;login=null;
+    claimed=null;device=null;pending.clear();gateways.clear();notifications.clear();entries.clear();frames=0;drops=0;signedIn=false;login=null;
   }
-  Future<void> syncSession({bool force=false})async{
-    if(!mounted||!authReady||sessionBusy)return;
-    sessionBusy=true;final epoch=authEpoch;
+  Future<void> submitEmail()async{
+    if(authBusy||loading)return;
+    final op=resetting?'reset':creating?'register':'login';
+    setState(()=>authBusy=true);
     try{
-      final u=FirebaseAuth.instance.currentUser;
-      if(u==null||!u.emailVerified){
-        clearConnection();
-        if(mounted)setState((){verifyRequired=u!=null;status=u==null?'Sign in to your account':'Check your email to verify your account.';});
-        return;
+      final r=await http.post(api('/auth/$op'),headers:{'Content-Type':'application/json'},body:jsonEncode({'email':email.text.trim(),'password':password.text,if(resetting)'recovery':recovery.text.trim()})).timeout(const Duration(seconds:30));
+      if(!mounted)return;
+      final data=jsonDecode(r.body) as Map<String,dynamic>;
+      if(r.statusCode!=200){setState(()=>status=data['error']?.toString()??'Authentication failed');return;}
+      if(data['recovery'] is String){
+        var saved=false;
+        await showDialog<void>(context:context,barrierDismissible:false,builder:(c)=>StatefulBuilder(builder:(c,setDialog)=>PopScope(canPop:false,child:AlertDialog(
+          title:const Text('Save your recovery code'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+            const Text('Save this private code in your password manager. It is shown only once and is required to reset your password. No reset email is sent.'),
+            const SizedBox(height:16),SelectableText(data['recovery'],style:const TextStyle(fontFamily:'monospace')),
+            CheckboxListTile(value:saved,onChanged:(v)=>setDialog(()=>saved=v??false),title:const Text('I saved my recovery code'),contentPadding:EdgeInsets.zero),
+          ])),actions:[FilledButton(onPressed:saved?()=>Navigator.of(c).pop():null,child:const Text('Continue'))]))));
       }
-      if(sessionUid!=null&&sessionUid!=u.uid)clearConnection();
-      final token=await u.getIdToken(force);
-      if(token==null)throw StateError('Missing authentication token');
-      final r=await http.post(api('/auth/session'),headers:{'Authorization':'Bearer $token'}).timeout(const Duration(seconds:15));
-      if(!mounted||epoch!=authEpoch||FirebaseAuth.instance.currentUser?.uid!=u.uid)return;
-      if(r.statusCode!=200)throw StateError('Could not establish relay session');
-      setState((){login=u.email;sessionUid=u.uid;signedIn=true;verifyRequired=false;status=ws==null?'Connecting relay':status;});
-      connect();
-    }catch(_){if(mounted&&epoch==authEpoch){clearConnection();setState(()=>status='Could not establish session. Try signing in again.');}}
-    finally{sessionBusy=false;if(mounted&&epoch!=authEpoch)unawaited(syncSession());}
+      if(!mounted)return;
+      setState((){login=data['login'];signedIn=true;creating=false;resetting=false;status='Connecting relay';});connect();
+    }catch(_){if(mounted)setState(()=>status='Could not complete the request. Try again.');}
+    finally{password.clear();recovery.clear();if(mounted)setState(()=>authBusy=false);}
   }
-  Future<void> authAction(Future<void> Function() action)async{
-    if(!authReady||authBusy)return;setState(()=>authBusy=true);
-    try{await action();}on FirebaseAuthException catch(e){
-      if(mounted)setState(()=>status=switch(e.code){
-        'invalid-credential'||'wrong-password'||'user-not-found'=>'Incorrect email or password.',
-        'email-already-in-use'=>'An account already exists. Sign in or reset your password.',
-        'weak-password'=>'Choose a stronger password.',
-        'invalid-email'=>'Enter a valid email address.',
-        'too-many-requests'=>'Too many attempts. Try again later.',
-        'popup-closed-by-user'=>'Google sign-in cancelled.',
-        'popup-blocked'=>'Allow the sign-in popup in your browser.',
-        _=>'Sign-in could not be completed. Try again.'
-      });
-    }catch(_){if(mounted)setState(()=>status='Request failed. Try again.');}
-    finally{password.clear();if(mounted)setState(()=>authBusy=false);}
-  }
-  Future<void> submitEmail()=>authAction(()async{
-    final e=email.text.trim(),p=password.text;
-    if(creating){
-      final result=await FirebaseAuth.instance.createUserWithEmailAndPassword(email:e,password:p);
-      await result.user?.sendEmailVerification();
-    }else{
-      await FirebaseAuth.instance.signInWithEmailAndPassword(email:e,password:p);
-    }
-  });
-  Future<void> google()=>authAction(()async{await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());});
-  Future<void> resetPassword()=>authAction(()async{
-    final e=email.text.trim();
-    if(!e.contains('@')){setState(()=>status='Enter your email first.');return;}
-    try{await FirebaseAuth.instance.sendPasswordResetEmail(email:e);}
-    on FirebaseAuthException catch(e){if(e.code!='user-not-found')rethrow;}
-    if(mounted)setState(()=>status='If an account exists, a password reset email has been sent.');
-  });
-  Future<void> checkVerification()=>authAction(()async{
-    await FirebaseAuth.instance.currentUser?.reload();
-    await syncSession(force:true);
-  });
   void connect(){if(disposed||!signedIn||ws!=null)return;
     final uri=api('/ws/browser').replace(scheme:Uri.base.scheme=='https'?'wss':'ws');
     final channel=WebSocketChannel.connect(uri);ws=channel;
@@ -105,7 +60,7 @@ class _ConsoleState extends State<Console>{
     subscription=channel.stream.listen((raw){if(ws==channel)receive(raw);},onError:(_)=>lost(channel),onDone:()=>lost(channel),cancelOnError:true);
     unawaited(channel.ready.catchError((Object _){lost(channel);}));
   }
-  void lost(WebSocketChannel c){if(ws!=c)return;ws=null;claimed=null;device=null;pending.clear();if(mounted)setState(()=>status='Disconnected; retrying');retry?.cancel();if(!disposed&&signedIn)retry=Timer(const Duration(seconds:4),connect);}
+  void lost(WebSocketChannel c){if(ws!=c)return;ws=null;claimed=null;device=null;pending.clear();if(mounted)setState(()=>status='Disconnected; retrying');retry?.cancel();if(!disposed&&signedIn)retry=Timer(const Duration(seconds:4),()=>unawaited(init()));}
   void send(Map<String,dynamic> m){try{ws?.sink.add(jsonEncode(m));}catch(_){log('Send failed');}}
   void log(String v){entries.insert(0,v);if(entries.length>100)entries.removeLast();if(mounted)setState((){});}
   void receive(dynamic raw){
@@ -136,8 +91,13 @@ class _ConsoleState extends State<Console>{
   Future<void> revoke(String id)async{final r=await http.delete(api('/api/gateways/$id'));if(r.statusCode!=200)log('Revoke failed: ${r.statusCode}');}
   Future<void> logout()async{
     if(authBusy)return;setState(()=>authBusy=true);
-    try{await http.post(api('/api/logout')).timeout(const Duration(seconds:8));}catch(_){}
-    try{await FirebaseAuth.instance.signOut();}finally{if(mounted){clearConnection();setState((){authBusy=false;verifyRequired=false;status='Sign in to your account';});}}
+    try{
+      final r=await http.post(api('/api/logout')).timeout(const Duration(seconds:10));
+      if(!mounted)return;
+      if(r.statusCode!=200&&r.statusCode!=401){setState(()=>status='Could not sign out. Try again.');return;}
+      clearConnection();setState(()=>status='Sign in to your account');
+    }catch(_){if(mounted)setState(()=>status='Could not sign out. Try again.');}
+    finally{if(mounted)setState(()=>authBusy=false);}
   }
   void request(String op){
     if(claimed==null||device==null||pending.length>=16)return;
@@ -147,29 +107,25 @@ class _ConsoleState extends State<Console>{
     Timer(const Duration(seconds:30),(){if(pending.remove(id)&&mounted)log('$id timed out; outcome unknown. Do not blindly retry writes.');});
   }
   void release(){if(claimed!=null)send({'type':'release','gateway':claimed});setState((){claimed=null;device=null;pending.clear();});}
-  @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();sessionRefresh?.cancel();authSubscription?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();name.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
+  @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();name.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
     if(!signedIn)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Text(verifyRequired?'Verify your email':creating?'Create your account':'Welcome to Mudra',style:Theme.of(context).textTheme.headlineSmall),
+      Text(resetting?'Reset password':creating?'Create your account':'Welcome to Mudra',style:Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height:16),
+      TextField(controller:email,enabled:!authBusy,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:const InputDecoration(labelText:'Email',border:OutlineInputBorder())),
       const SizedBox(height:12),
-      if(verifyRequired)...[
-        const Text('Open the verification link sent to your email, then return here.'),
+      if(resetting)...[
+        const Text('Enter the recovery code you saved when creating your account.'),
+        const SizedBox(height:8),
+        TextField(controller:recovery,enabled:!authBusy,obscureText:true,decoration:const InputDecoration(labelText:'Recovery code',border:OutlineInputBorder())),
         const SizedBox(height:12),
-        FilledButton(onPressed:authBusy?null:()=>unawaited(checkVerification()),child:const Text('I verified my email')),
-        TextButton(onPressed:authBusy?null:()=>unawaited(authAction(()async{await FirebaseAuth.instance.currentUser?.sendEmailVerification();if(mounted)setState(()=>status='Verification email sent.');})),child:const Text('Resend verification email')),
-        TextButton(onPressed:authBusy?null:()=>unawaited(logout()),child:const Text('Use a different account')),
-      ]else...[
-        OutlinedButton.icon(onPressed:!authReady||authBusy?null:()=>unawaited(google()),icon:const Icon(Icons.account_circle_outlined),label:const Text('Continue with Google')),
-        const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('or',textAlign:TextAlign.center)),
-        TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:const InputDecoration(labelText:'Email',border:OutlineInputBorder())),
-        const SizedBox(height:12),
-        TextField(controller:password,obscureText:true,autofillHints:[creating?AutofillHints.newPassword:AutofillHints.password],decoration:const InputDecoration(labelText:'Password',border:OutlineInputBorder()),onSubmitted:(_){if(authReady&&!authBusy)unawaited(submitEmail());}),
-        if(!creating)Align(alignment:Alignment.centerRight,child:TextButton(onPressed:!authReady||authBusy?null:()=>unawaited(resetPassword()),child:const Text('Forgot password?'))),
-        const SizedBox(height:12),
-        FilledButton(onPressed:!authReady||authBusy?null:()=>unawaited(submitEmail()),child:Text(creating?'Create account':'Sign in')),
-        TextButton(onPressed:!authReady||authBusy?null:()=>setState(()=>creating=!creating),child:Text(creating?'Already have an account? Sign in':'New here? Create account')),
       ],
+      TextField(controller:password,enabled:!authBusy,obscureText:true,autofillHints:[creating||resetting?AutofillHints.newPassword:AutofillHints.password],decoration:InputDecoration(labelText:resetting?'New password':'Password',helperText:creating||resetting?'At least 12 characters':null,border:const OutlineInputBorder()),onSubmitted:(_){if(!loading&&!authBusy)unawaited(submitEmail());}),
+      if(!creating&&!resetting)Align(alignment:Alignment.centerRight,child:TextButton(onPressed:authBusy?null:()=>setState((){resetting=true;password.clear();}),child:const Text('Forgot password?'))),
+      const SizedBox(height:12),
+      FilledButton(onPressed:loading||authBusy?null:()=>unawaited(submitEmail()),child:Text(resetting?'Reset password':creating?'Create account':'Sign in')),
+      TextButton(onPressed:authBusy?null:()=>setState((){creating=!creating&&!resetting;resetting=false;password.clear();recovery.clear();}),child:Text(creating||resetting?'Back to sign in':'New here? Create account')),
       if(authBusy||loading)const LinearProgressIndicator(),
     ]))))),
     if(signedIn)...[

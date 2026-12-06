@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, validateState } from './protocol.mjs';
-import { firebaseConfig, verifyFirebaseToken } from './firebase-auth.mjs';
+import {normalizeEmail,validPassword,validRecovery,accountId,hashPassword,verifyPassword,equalHex,consumeLimit,randomSecret,sha256} from './password-auth.mjs';
 
 const SESSION = '__Host-mudra_session';
-const SESSION_MS = 60 * 60 * 1000;
+const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
 const GATEWAY_MS = 90 * 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 const hex = bytes => [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -14,34 +14,34 @@ const cookie = (name, val, age) => name+'='+val+'; Path=/; HttpOnly; Secure; Sam
 const readCookie = (req, key) => (req.headers.get('Cookie') || '').split(';').map(v=>v.trim()).find(v=>v.startsWith(key+'='))?.slice(key.length+1);
 const object = (env,uid) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(uid));
 function safeEqual(a,b){ if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let v=0;for(let i=0;i<a.length;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0;}
-async function login(req,env,url){
+async function readSmallJson(req){
+  if(!req.body||!(req.headers.get('Content-Type')||'').toLowerCase().startsWith('application/json'))throw Error('JSON required');
+  const reader=req.body.getReader();let n=0;const decoder=new TextDecoder();let raw='';
+  try{for(;;){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>4096){await reader.cancel();throw Error('Request too large');}raw+=decoder.decode(value,{stream:true});}}
+  finally{reader.releaseLock();}
+  return JSON.parse(raw+decoder.decode());
+}
+async function authenticate(req,env,url){
   if(req.headers.get('Origin')!==url.origin)return json({error:'Origin rejected'},403);
-  let config;try{config=firebaseConfig(env.FIREBASE_WEB_CONFIG);}catch{return json({error:'Administrator must configure Firebase Authentication'},503);}
-  let user;try{user=await verifyFirebaseToken((req.headers.get('Authorization')||'').replace(/^Bearer /,''),config);}catch{return json({error:'Verified email sign-in required'},401);}
-  const uid=await digest(config.projectId+'\n'+user.subject);
-  const previous=parseCredential(readCookie(req,SESSION));
-  const current=previous?.uid===uid?previous:null;
-  const sid=crypto.randomUUID(),secret=random(),expires=Math.min(Date.now()+SESSION_MS,user.expires);
-  const age=Math.floor((expires-Date.now())/1000);
-  if(age<=0)return json({error:'Sign-in expired'},401);
-  const result=await object(env,uid).fetch('https://internal/session',{method:'POST',body:JSON.stringify({
-    id:sid,hash:await digest(secret),expires,login:user.email,
-    renew:current?{id:current.id,hash:await digest(current.secret)}:null
-  })});
-  if(!result.ok)return json({error:'Session setup failed'},result.status);
+  let body;try{body=await readSmallJson(req);}catch{return json({error:'Invalid request'},400);}
+  const op=url.pathname.split('/').pop(),email=normalizeEmail(body?.email),password=body?.password;
+  if(!email||!validPassword(password)||(op==='reset'&&!validRecovery(body?.recovery)))return json({error:'Enter a valid email, a password of at least 12 characters, and your recovery code if resetting.'},400);
+  const ip=req.headers.get('CF-Connecting-IP')||'unknown';
+  const throttle=object(env,'auth-rate:'+sha256(ip));
+  const allowed=await throttle.fetch('https://internal/auth-limit',{method:'POST',body:JSON.stringify({op})});
+  if(!allowed.ok)return json({error:'Too many attempts. Try again later.'},429);
+  const uid=accountId(email);
+  const result=await object(env,uid).fetch('https://internal/auth-local',{method:'POST',body:JSON.stringify({op,email,password,recovery:op==='reset'?body.recovery.toLowerCase():null})});
+  if(!result.ok)return result;
   const saved=await result.json();
-  const value=saved.reused&&current?uid+'.'+current.id+'.'+current.secret:uid+'.'+sid+'.'+secret;
-  const response=json({login:user.email,expires});
-  response.headers.append('Set-Cookie',cookie(SESSION,value,age));
+  const response=json({login:email,...(saved.recovery?{recovery:saved.recovery}:{}),expires:saved.expires});
+  response.headers.append('Set-Cookie',cookie(SESSION,uid+'.'+saved.id+'.'+saved.secret,Math.floor((saved.expires-Date.now())/1000)));
   return response;
 }
 export default {async fetch(req,env){
   const u=new URL(req.url);
   try {
-    if(req.method==='GET'&&u.pathname==='/auth/config'){
-      try{return json(firebaseConfig(env.FIREBASE_WEB_CONFIG));}catch{return json({error:'Administrator must configure Firebase Authentication'},503);}
-    }
-    if(req.method==='POST'&&u.pathname==='/auth/session')return await login(req,env,u);
+    if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
     if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
@@ -50,7 +50,6 @@ export default {async fetch(req,env){
     const token=gateway?(req.headers.get('Authorization')||'').replace(/^Bearer /,''):readCookie(req,SESSION);
     const cred=parseCredential(token);
     if(!cred)return json({error:'Sign in or pair gateway'},401);
-    try{firebaseConfig(env.FIREBASE_WEB_CONFIG);}catch{return json({error:'Administrator must configure Firebase Authentication'},503);}
     const h=new Headers();h.set('x-role',gateway?'gateway':'browser');h.set('x-id',cred.id);h.set('x-hash',await digest(cred.secret));h.set('x-account',cred.uid);
     if(req.headers.get('Upgrade')?.toLowerCase()==='websocket')h.set('Upgrade','websocket');
     const body=req.method==='GET'||req.method==='HEAD'?undefined:await req.text();
@@ -65,28 +64,55 @@ export class AccountRelay extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.ctx=ctx;}
   async fetch(req){
     const path=new URL(req.url).pathname, store=this.ctx.storage;
-    // This endpoint is reachable only by the trusted Worker after verified Firebase login.
-    if(path==='/session'&&req.method==='POST'){
-      const s=await req.json();
-      // Renew the same authenticated session so an active remote controller
-      // keeps its websocket across Firebase ID token refreshes.
-      if(s.renew&&ID.test(s.renew.id)){
-        const k='s:'+s.renew.id,old=await store.get(k);
-        if(old&&old.expires>Date.now()&&safeEqual(old.hash,s.renew.hash)){
-          await store.put(k,{...old,expires:s.expires,login:s.login});
-          for(const socket of this.ctx.getWebSockets('browser')){
-            const a=socket.deserializeAttachment();
-            if(a?.id===s.renew.id){a.expires=s.expires;socket.serializeAttachment(a);}
-          }
-          return json({ok:true,reused:true});
-        }
-      }
-      // Bound persistent session registry and prune expired sessions.
-      const sessions=await store.list({prefix:'s:'});
-      for(const [k,v] of sessions)if(v.expires<Date.now())await store.delete(k);
-      if(sessions.size>=128 && [...sessions.values()].filter(v=>v.expires>=Date.now()).length>=128)return json({error:'Session limit'},429);
-      await store.put('s:'+s.id,s);return json({ok:true});
+    // Internal-only endpoints: the edge Worker never routes public requests here.
+    if(path==='/auth-limit'&&req.method==='POST'){
+      const {op}=await req.json();
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        const key=op==='register'?'signup':'attempt',now=Date.now();
+        const r=consumeLimit(await store.get(key),now,op==='register'?5:30,15*60*1000);
+        await store.put(key,r.record);
+        return json({ok:r.allowed},r.allowed?200:429);
+      });
     }
+    if(path==='/auth-local'&&req.method==='POST'){
+      const {op,email,password,recovery}=await req.json();
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        const now=Date.now(),limit=consumeLimit(await store.get('auth-attempts'),now,10,15*60*1000);
+        if(!limit.allowed)return json({error:'Too many attempts. Try again in 15 minutes.'},429);
+        await store.put('auth-attempts',limit.record);
+        const account=await store.get('account');
+        let newRecovery;
+        if(op==='register'){
+          if(account)return json({error:'Account already exists. Sign in or reset your password.'},409);
+          newRecovery=randomSecret();
+          await store.put('account',{email,password:await hashPassword(password),recoveryHash:sha256(newRecovery)});
+        }else if(op==='reset'){
+          if(!account||!validRecovery(recovery)||!equalHex(sha256(recovery),account.recoveryHash))return json({error:'Invalid email or recovery code.'},401);
+          newRecovery=randomSecret();
+          const next={...account,password:await hashPassword(password),recoveryHash:sha256(newRecovery)};
+          // Reset revokes old browser sessions and gateway credentials, including sockets.
+          const sessions=await store.list({prefix:'s:'}),gateways=await store.list({prefix:'g:'});
+          for(const key of [...sessions.keys(),...gateways.keys()])await store.delete(key);
+          for(const socket of this.ctx.getWebSockets()){
+            const attachment=socket.deserializeAttachment();
+            if(attachment){attachment.expires=0;socket.serializeAttachment(attachment);}
+            this.close(socket,4003,'Password reset');
+          }
+          await store.put('account',next);
+        }else if(op==='login'){
+          if(!await verifyPassword(password,account?.password))return json({error:'Incorrect email or password.'},401);
+        }else return json({error:'Invalid request'},400);
+        const sessions=await store.list({prefix:'s:'});
+        let count=0;
+        for(const [key,value] of sessions){if(value.expires<=now)await store.delete(key);else count++;}
+        if(count>=128)return json({error:'Too many sessions'},429);
+        const id=crypto.randomUUID(),secret=randomSecret(),expires=Date.now()+SESSION_MS;
+        await store.put('s:'+id,{id,hash:sha256(secret),expires,login:email});
+        await store.delete('auth-attempts');
+        return json({id,secret,expires,...(newRecovery?{recovery:newRecovery}:{})});
+      });
+    }
+    if(!await store.get('account'))return json({error:'Sign in or pair gateway'},401);
     const role=req.headers.get('x-role'), id=req.headers.get('x-id');
     if(!ID.test(id||'')||!['gateway','browser'].includes(role))return json({error:'Unauthorized'},401);
     const rec=await store.get((role==='gateway'?'g:':'s:')+id);

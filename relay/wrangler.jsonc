@@ -3,8 +3,32 @@
   "name": "mudra-web",
   "main": "src/index.mjs",
   "compatibility_date": "2025-11-01",
-  "assets": { "directory": "../web/build/web", "binding": "ASSETS", "run_worker_first": ["/api/*", "/auth/*", "/ws/*"] },
-  "durable_objects": { "bindings": [{ "name": "ACCOUNTS", "class_name": "AccountRelay" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountRelay"] }],
-  "secrets": { "required": ["FIREBASE_WEB_CONFIG"] }
+  "assets": {
+    "directory": "../web/build/web",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*",
+      "/auth/*",
+      "/ws/*"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ACCOUNTS",
+        "class_name": "AccountRelay"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "AccountRelay"
+      ]
+    }
+  ],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ]
 }
