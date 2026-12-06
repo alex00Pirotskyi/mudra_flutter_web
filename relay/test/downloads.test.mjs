@@ -5,7 +5,7 @@ import {installerDownload} from '../src/downloads.mjs';
 const req=(path,method='GET')=>new Request('https://mudra.example'+path,{method});
 test('available Windows installer streams as same-origin attachment',async()=>{
   const result=await installerDownload(req('/download/windows'),async(url,opts)=>{
-    assert.match(url,/windows-demo\/MudraBridgeSetup\.exe$/);
+    assert.match(url,/windows-signed\/MudraBridgeSetup\.exe$/);
     assert.deepEqual(opts,{method:'GET',redirect:'follow'});
     return new Response(Uint8Array.from([77,90,1,2]),{headers:{'Content-Type':'application/octet-stream'}});
   });

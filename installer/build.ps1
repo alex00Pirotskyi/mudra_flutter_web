@@ -1,3 +1,4 @@
+param([switch]$Signed)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $root 'bridge\build\windows\x64\runner\Release'
@@ -32,8 +33,32 @@ else {
     if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 to create the installer.' }
   }
 }
-& $compiler (Join-Path $PSScriptRoot 'mudra_bridge.iss')
+if ($Signed) {
+  $signtool = $env:MUDRA_SIGNTOOL
+  $thumb = $env:MUDRA_SIGN_THUMBPRINT
+  if (-not $signtool -or -not (Test-Path $signtool) -or $thumb -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Signing tool and certificate required.' }
+  function Assert-TrustedSignature([string]$path, [bool]$ourPublisher) {
+    $s = Get-AuthenticodeSignature -FilePath $path
+    if ($s.Status -ne 'Valid' -or ($ourPublisher -and ($s.SignerCertificate.Thumbprint -ne $thumb -or -not $s.TimeStamperCertificate))) { throw "Invalid or untimestamped signature: $path" }
+  }
+  # Keep valid vendor signatures on redistributable libraries.
+  foreach ($target in (Get-ChildItem $release -Recurse -File | Where-Object { $_.Extension -in '.exe','.dll' })) {
+    $existing = Get-AuthenticodeSignature -FilePath $target.FullName
+    $own = $target.Name -eq 'mudra_bridge.exe' -or $existing.Status -ne 'Valid'
+    if ($own) {
+      & $signtool sign /fd SHA256 /sha1 $thumb /tr https://timestamp.digicert.com /td SHA256 $target.FullName
+      if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($target.FullName)" }
+    }
+    Assert-TrustedSignature $target.FullName $own
+  }
+  # Inno signs setup, temporary setup copies and the uninstaller.
+  $command = '/Smudra=$q' + $signtool + '$q sign /fd SHA256 /sha1 ' + $thumb + ' /tr https://timestamp.digicert.com /td SHA256 $f'
+  & $compiler '/DSignedRelease' $command (Join-Path $PSScriptRoot 'mudra_bridge.iss')
+} else {
+  & $compiler (Join-Path $PSScriptRoot 'mudra_bridge.iss')
+}
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed: $LASTEXITCODE" }
 $setup = Join-Path $dist 'MudraBridgeSetup.exe'
 if (-not (Test-Path $setup)) { throw 'Setup executable not created.' }
+if ($Signed) { Assert-TrustedSignature $setup $true }
 Get-FileHash $setup -Algorithm SHA256

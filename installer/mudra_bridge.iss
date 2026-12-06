@@ -1,5 +1,9 @@
 ; Per-user Windows x64 installer. Includes the complete Flutter release directory.
 [Setup]
+#ifdef SignedRelease
+SignTool=mudra
+SignedUninstaller=yes
+#endif
 AppId={{7D594B34-D23B-4B57-AEB4-41B469303583}
 AppName=Mudra Bridge
 AppVersion=0.1.0

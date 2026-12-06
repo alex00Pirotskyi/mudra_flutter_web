@@ -1,0 +1,64 @@
+name: Release signed Windows installer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mudra-windows-signed-release
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    environment: windows-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter create --platforms=windows --project-name mudra_bridge .
+        working-directory: bridge
+      - run: flutter pub get
+        working-directory: bridge
+      - run: flutter build windows --release
+        working-directory: bridge
+      - name: Sign application, installer and uninstaller; verify and test
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: ./installer/sign_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudra-bridge-windows-signed
+          path: |
+            dist/MudraBridgeSetup.exe
+            dist/MudraBridgeSetup.sha256
+          if-no-files-found: error
+  publish:
+    needs: signed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-windows-signed
+          path: dist
+      - name: Publish verified installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum -c MudraBridgeSetup.sha256)
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$current" != "$GITHUB_SHA" ]; then echo "Main changed; refusing stale package."; exit 1; fi
+          if ! gh release view windows-signed >/dev/null 2>&1; then
+            gh release create windows-signed --target "$GITHUB_SHA" --prerelease --title "Mudra Bridge for Windows" --notes "Authenticode-signed installer."
+          fi
+          gh release upload windows-signed dist/MudraBridgeSetup.exe dist/MudraBridgeSetup.sha256 --clobber
+          gh release edit windows-signed --notes "Timestamped Authenticode installer from commit $GITHUB_SHA. Installation and signature checks passed. New releases may still trigger reputation warnings."

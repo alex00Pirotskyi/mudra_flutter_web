@@ -1,6 +1,6 @@
 const base = 'https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/';
 const installers = {
-  '/download/windows': { filename: 'MudraBridgeSetup.exe', url: base + 'windows-demo/MudraBridgeSetup.exe' },
+  '/download/windows': { filename: 'MudraBridgeSetup.exe', url: base + 'windows-signed/MudraBridgeSetup.exe' },
   '/download/macos': { filename: 'MudraBridge-macOS.dmg', url: base + 'macos-demo/MudraBridge-macOS.dmg' }
 };
 const common = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
