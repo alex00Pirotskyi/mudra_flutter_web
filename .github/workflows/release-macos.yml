@@ -22,9 +22,9 @@ jobs:
           cache: true
       - name: Build universal application without signing credentials
         run: bash installer/build_macos.sh
-      - name: Test device discovery
+      - name: Test bridge discovery and UI
         working-directory: bridge
-        run: flutter test test/discovery_test.dart
+        run: flutter test test/discovery_test.dart test/bridge_screen_test.dart
       - name: Import Developer ID and notarize
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}

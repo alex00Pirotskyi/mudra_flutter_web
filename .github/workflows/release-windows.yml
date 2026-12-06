@@ -24,7 +24,7 @@ jobs:
         working-directory: bridge
       - run: flutter pub get
         working-directory: bridge
-      - run: flutter test test/discovery_test.dart
+      - run: flutter test test/discovery_test.dart test/bridge_screen_test.dart
         working-directory: bridge
       - run: flutter build windows --release --dart-define=BRIDGE_REVISION=$env:GITHUB_SHA
         working-directory: bridge
