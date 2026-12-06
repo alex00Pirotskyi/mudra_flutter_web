@@ -1,0 +1,51 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test relay/test/*.test.mjs
+      - run: node --check relay/src/index.mjs
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: web
+      - run: flutter build web --release
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudra-web
+          path: web/build/web
+  bridge-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter create --platforms=windows --project-name mudra_bridge .
+        working-directory: bridge
+      - run: flutter pub get
+        working-directory: bridge
+      - run: flutter build windows --release
+        working-directory: bridge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudra-bridge-windows
+          path: bridge/build/windows/x64/runner/Release
