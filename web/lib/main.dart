@@ -11,7 +11,7 @@ class Console extends StatefulWidget {
   @override State<Console> createState()=>_ConsoleState();
 }
 class _ConsoleState extends State<Console>{
-  final name=TextEditingController(text:'My workstation'),service=TextEditingController(),characteristic=TextEditingController(),command=TextEditingController();
+  final service=TextEditingController(),characteristic=TextEditingController(),command=TextEditingController();
   final email=TextEditingController(),password=TextEditingController(),recovery=TextEditingController();
   final entries=<String>[],gateways=<Map<String,dynamic>>[],notifications=<Map<String,dynamic>>[];
   final pending=<String>{}; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
@@ -113,13 +113,6 @@ class _ConsoleState extends State<Console>{
         send({'type':'ack','gateway':m['gateway'],'seq':m['seq']});break;
     }
   }
-  Future<void> register()async{
-    try{final r=await http.post(api('/api/gateways'),headers:{'Content-Type':'application/json'},body:jsonEncode({'name':name.text}));if(!mounted)return;
-      if(r.statusCode!=201){log('Registration failed: ${r.statusCode}');return;}
-      final m=jsonDecode(r.body);
-      await showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Pair your local bridge'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Copy this credential into the local bridge. It is displayed only once.'),const SizedBox(height:12),SelectableText(Uri.base.origin),const SizedBox(height:12),SelectableText(m['token'])])),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Done'))]));
-    }catch(_){log('Registration failed');}
-  }
   Future<void> revoke(String id)async{final r=await http.delete(api('/api/gateways/$id'));if(r.statusCode!=200)log('Revoke failed: ${r.statusCode}');}
   Future<void> logout()async{
     if(authBusy)return;setState(()=>authBusy=true);
@@ -139,7 +132,7 @@ class _ConsoleState extends State<Console>{
     Timer(const Duration(seconds:30),(){if(pending.remove(id)&&mounted)log('$id timed out; outcome unknown. Do not blindly retry writes.');});
   }
   void release(){if(claimed!=null)send({'type':'release','gateway':claimed});setState((){claimed=null;device=null;pending.clear();});}
-  @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();name.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
+  @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
     if(!signedIn)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -168,9 +161,8 @@ class _ConsoleState extends State<Console>{
         if(pairBusy)const LinearProgressIndicator(),
         Wrap(spacing:8,children:[FilledButton(onPressed:pairBusy||pairInfo==null?null:()=>unawaited(approvePair()),child:const Text('Link computer')),TextButton(onPressed:pairBusy?null:clearPair,child:const Text('Cancel'))]),
       ]))),
-      Text('Gateways',style:Theme.of(context).textTheme.titleLarge),
-      Row(children:[Expanded(child:TextField(controller:name,decoration:const InputDecoration(labelText:'New gateway name'))),const SizedBox(width:12),FilledButton(onPressed:()=>unawaited(register()),child:const Text('Add gateway'))]),
-      if(gateways.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('No registered gateways. Add one and paste its credential into the native bridge.')),
+      Text('Your computers',style:Theme.of(context).textTheme.titleLarge),
+      if(gateways.isEmpty)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Install Mudra Bridge on the computer near your Mudra Band, then sign in through the browser.'),const SizedBox(height:12),OutlinedButton.icon(onPressed:(){browser.window.open('https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/windows-demo/MudraBridge-Windows.zip','_blank','noopener,noreferrer');},icon:const Icon(Icons.download),label:const Text('Download Windows demo'))]))),
       for(final g in gateways)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[Expanded(child:Text(g['name'],style:Theme.of(context).textTheme.titleMedium)),Icon(Icons.circle,size:12,color:g['online']==true?Colors.greenAccent:Colors.grey),const SizedBox(width:8),Text(g['online']==true?'Online':'Offline')]),
         Wrap(spacing:8,children:[if(claimed==g['id'])OutlinedButton(onPressed:release,child:const Text('Release control'))else FilledButton(onPressed:g['online']==true&&claimed==null?()=>send({'type':'claim','gateway':g['id']}):null,child:Text(g['controlled']==true?'In use':'Connect remotely')),TextButton(onPressed:()async{final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Revoke gateway?'),content:const Text('This disconnects the gateway and invalidates its credential.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Revoke'))]));if(yes==true)await revoke(g['id']);},child:const Text('Revoke'))]),

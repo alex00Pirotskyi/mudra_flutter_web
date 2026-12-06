@@ -39,7 +39,7 @@ For already-built assets, run `make deploy-only`. For a Windows native bridge bu
 
 ### Connect a device
 
-1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users download the `mudra-bridge-windows` CI artifact, extract the whole folder and open `mudra_bridge.exe`.
+1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users download the [public Windows demo ZIP](https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/windows-demo/MudraBridge-Windows.zip) after a successful main CI build publishes it. No GitHub account is needed. Extract the whole folder and open `mudra_bridge.exe`. The demo is unsigned.
 2. Click Sign in with browser, sign in or register, match the confirmation code and click Link computer. The bridge connects automatically and remembers the account. The hosted relay URL is built in. Override for another environment at build time with `--dart-define=RELAY_URL=https://your-host`.
 3. Select your nearby Mudra using Connect & allow control. This explicitly approves remote writes; you can disable writes locally at any time.
 4. Open the website on any computer and sign in to the same account. Claim the gateway and select the connected device. Keep the bridge running on the Bluetooth host.

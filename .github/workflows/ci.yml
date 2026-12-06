@@ -51,3 +51,36 @@ jobs:
         with:
           name: mudra-bridge-windows
           path: bridge/build/windows/x64/runner/Release
+  publish-windows-demo:
+    needs: [relay, web, bridge-windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: mudra-windows-demo-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-windows
+          path: MudraBridge
+      - name: Package full Windows runtime
+        run: |
+          test -f MudraBridge/mudra_bridge.exe
+          zip -q -r MudraBridge-Windows.zip MudraBridge
+      - name: Publish public demo download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo "A newer main commit exists; skipping stale package."
+            exit 0
+          fi
+          if ! gh release view windows-demo >/dev/null 2>&1; then
+            gh release create windows-demo --target "$GITHUB_SHA" --prerelease --title "Mudra Bridge for Windows (demo)" --notes "Unsigned proof-of-concept build. Extract the full ZIP before launching mudra_bridge.exe."
+          fi
+          gh release upload windows-demo MudraBridge-Windows.zip --clobber
+          gh release edit windows-demo --notes "Rolling unsigned proof-of-concept build from commit $GITHUB_SHA. Extract the full ZIP before launching mudra_bridge.exe."
