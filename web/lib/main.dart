@@ -168,7 +168,7 @@ class _ConsoleState extends State<Console>{
   Future<void> downloadInstaller(String platform)async{
     if(installerBusy)return;
     final rev=releaseRevision,asset=releases[platform];
-    if(rev==null||asset?['status']!='ready')return;
+    if(rev==null||asset==null||asset['status']!='ready')return;
     final path='/download/$platform/$rev';
     setState((){installerBusy=true;installerNotice='Checking build ${rev.substring(0,12)}…';});
     try{
@@ -180,7 +180,7 @@ class _ConsoleState extends State<Console>{
       }
       final link=browser.document.createElement('a') as browser.HTMLAnchorElement;
       link.href=api(path).toString();
-      link.download=asset!['filename'] as String;
+      link.download=asset['filename'] as String;
       browser.document.body?.appendChild(link);link.click();link.remove();
       setState(()=>installerNotice='Downloading ${asset['filename']}');
     }catch(_){if(mounted)setState(()=>installerNotice='Could not start the download. Please try again.');}

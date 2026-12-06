@@ -13,9 +13,9 @@ app="$root/bridge/build/macos/Build/Products/Release/Mudra Bridge.app"
 [[ -d "$app" ]] || { echo "Expected Mudra Bridge.app not found"; exit 1; }
 plist="$app/Contents/Info.plist"
 execname="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$execname"
-lipo -verify_arch arm64 x86_64 "$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"
-lipo -verify_arch arm64 x86_64 "$app/Contents/Frameworks/App.framework/App"
+lipo "$app/Contents/MacOS/$execname" -verify_arch arm64 x86_64
+lipo "$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS" -verify_arch arm64 x86_64
+lipo "$app/Contents/Frameworks/App.framework/App" -verify_arch arm64 x86_64
 /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' "$plist"
 codesign --verify --deep --strict "$app"
 echo "Built universal macOS application: $app"

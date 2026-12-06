@@ -68,14 +68,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: mudra-bridge-macos-signed
-          path: dist
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-macos-signed
+          path: dist
       - name: Publish versioned notarized installer
         env:
           GH_TOKEN: ${{ github.token }}
