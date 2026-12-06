@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { installerDownload } from './downloads.mjs';
-import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, validateState } from './protocol.mjs';
+import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateAvailable, canRouteCommand, validateState } from './protocol.mjs';
 import {normalizeEmail,validPassword,validRecovery,accountId,hashPassword,verifyPassword,equalHex,consumeLimit,randomSecret,sha256} from './password-auth.mjs';
 
 const SESSION = '__Host-mudra_session';
@@ -241,12 +241,13 @@ export class AccountRelay extends DurableObject {
   close(s,code,reason){try{s.close(code,reason);}catch{}}
   async list(){
     const rows=await this.ctx.storage.list({prefix:'g:'});
-    return [...rows.values()].map(g=>{const socket=this.live('g:'+g.id),a=socket?.deserializeAttachment();return {id:g.id,name:g.name,online:!!socket,expires:g.expires,devices:a?.devices||[],revision:a?.revision||null,controlled:!!a?.controller};});
+    return [...rows.values()].map(g=>{const socket=this.live('g:'+g.id),a=socket?.deserializeAttachment();return {id:g.id,name:g.name,online:!!socket,expires:g.expires,devices:a?.devices||[],available:a?.available||[],remoteDiscovery:a?.remoteDiscovery===true,scanning:a?.scanning===true,connecting:a?.connecting||null,discoveryError:a?.discoveryError||null,revision:a?.revision||null,controlled:!!a?.controller};});
   }
   async broadcastList(){const msg={type:'gateways',gateways:await this.list()};for(const s of this.ctx.getWebSockets('browser'))this.send(s,msg);}
   release(g,a){
     if(a.inflight!==null)this.send(g,{type:'ack',seq:a.inflight});
     a.inflight=null;a.controller=null;g.serializeAttachment(a);
+    this.send(g,{type:'controller',requester:null});
   }
   async webSocketMessage(ws,raw){
     const a=ws.deserializeAttachment();
@@ -264,17 +265,30 @@ export class AccountRelay extends DurableObject {
       if(ga.controller&&!this.live('b:'+ga.controller))this.release(g,ga);
       if(m.type==='claim'){
         if(ga.controller&&ga.controller!==a.connection){fail('Another browser controls this gateway');return;}
-        ga.controller=a.connection;g.serializeAttachment(ga);this.send(ws,{type:'claimed',gateway:m.gateway});await this.broadcastList();return;
+        if(ga.controller!==a.connection){
+          ga.controller=a.connection;g.serializeAttachment(ga);
+          if(!this.send(g,{type:'controller',requester:a.connection})){this.release(g,ga);fail('Gateway unavailable');return;}
+        }
+        this.send(ws,{type:'claimed',gateway:m.gateway});await this.broadcastList();return;
       }
       if(ga.controller!==a.connection){fail('Claim gateway first');return;}
       if(m.type==='release'){this.release(g,ga);await this.broadcastList();return;}
       if(m.type==='ack'){if(ga.inflight===m.seq){ga.inflight=null;g.serializeAttachment(ga);this.send(g,{type:'ack',seq:m.seq});}return;}
-      if(!validateCommand(m)||!ga.devices.some(d=>d.id===m.device&&(m.op!=='write'||d.writable))){fail('Invalid or locally unapproved command');return;}
+      if(!canRouteCommand(m,ga)){fail('Invalid or locally unapproved command');return;}
       // The native gateway serializes and bounds work; this relay never retries writes.
       if(!this.send(g,{...m,requester:a.connection}))fail('Gateway unavailable');
       return;
     }
-    if(m.type==='state'&&validateState(m.devices)){a.devices=m.devices;a.revision=typeof m.revision==='string'&&/^[a-f0-9]{40}$/.test(m.revision)?m.revision:null;ws.serializeAttachment(a);await this.broadcastList();return;}
+    if(m.type==='state'&&validateState(m.devices)){
+      a.devices=m.devices;
+      a.remoteDiscovery=m.remoteDiscovery===true&&validateAvailable(m.available);
+      a.available=a.remoteDiscovery?m.available:[];
+      a.scanning=a.remoteDiscovery&&m.scanning===true;
+      a.connecting=a.remoteDiscovery&&typeof m.connecting==='string'?m.connecting.slice(0,150):null;
+      a.discoveryError=a.remoteDiscovery&&typeof m.discoveryError==='string'?m.discoveryError.slice(0,300):null;
+      a.revision=typeof m.revision==='string'&&/^[a-f0-9]{40}$/.test(m.revision)?m.revision:null;
+      ws.serializeAttachment(a);await this.broadcastList();return;
+    }
     if(m.type==='pong')return;
     const b=a.controller?this.live('b:'+a.controller):null;
     if(m.type==='result'&&m.requester===a.controller&&ID.test(m.id||''))this.send(b,{...m,gateway:a.id});

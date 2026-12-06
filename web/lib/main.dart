@@ -14,7 +14,9 @@ class _ConsoleState extends State<Console>{
   final service=TextEditingController(),characteristic=TextEditingController(),command=TextEditingController();
   final email=TextEditingController(),password=TextEditingController(),recovery=TextEditingController();
   final entries=<String>[],gateways=<Map<String,dynamic>>[],notifications=<Map<String,dynamic>>[];
-  final pending=<String>{}; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
+  final pending=<String>{};
+  final deviceActions=<String,Map<String,String>>{};
+  String? connectionNotice; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
   bool authBusy=false,creating=false,resetting=false,pairBusy=false;
   String? pairId=Uri.base.queryParameters['pair'];
   Map<String,dynamic>? pairInfo;
@@ -37,7 +39,7 @@ class _ConsoleState extends State<Console>{
   }
   void clearConnection(){
     retry?.cancel();final old=ws;ws=null;subscription?.cancel();old?.sink.close();
-    claimed=null;device=null;pending.clear();gateways.clear();notifications.clear();entries.clear();frames=0;drops=0;signedIn=false;login=null;
+    claimed=null;device=null;pending.clear();deviceActions.clear();connectionNotice=null;gateways.clear();notifications.clear();entries.clear();frames=0;drops=0;signedIn=false;login=null;
   }
   Future<void> submitEmail()async{
     if(authBusy||loading)return;
@@ -97,7 +99,7 @@ class _ConsoleState extends State<Console>{
     subscription=channel.stream.listen((raw){if(ws==channel)receive(raw);},onError:(_)=>lost(channel),onDone:()=>lost(channel),cancelOnError:true);
     unawaited(channel.ready.catchError((Object _){lost(channel);}));
   }
-  void lost(WebSocketChannel c){if(ws!=c)return;ws=null;claimed=null;device=null;pending.clear();if(mounted)setState(()=>status='Disconnected; retrying');retry?.cancel();if(!disposed&&signedIn)retry=Timer(const Duration(seconds:4),()=>unawaited(init()));}
+  void lost(WebSocketChannel c){if(ws!=c)return;ws=null;claimed=null;device=null;pending.clear();deviceActions.clear();if(mounted)setState(()=>status='Disconnected; retrying');retry?.cancel();if(!disposed&&signedIn)retry=Timer(const Duration(seconds:4),()=>unawaited(init()));}
   void send(Map<String,dynamic> m){try{ws?.sink.add(jsonEncode(m));}catch(_){log('Send failed');}}
   void log(String v){entries.insert(0,v);if(entries.length>100)entries.removeLast();if(mounted)setState((){});}
   void receive(dynamic raw){
@@ -107,12 +109,23 @@ class _ConsoleState extends State<Console>{
       case 'gateways':
         setState((){gateways..clear()..addAll((m['gateways'] as List).cast<Map<String,dynamic>>());
           final matches=gateways.where((g)=>g['id']==claimed&&g['online']==true);
-          if(claimed!=null&&(matches.isEmpty||matches.first['controlled']!=true)){claimed=null;device=null;pending.clear();}
+          if(claimed!=null&&(matches.isEmpty||matches.first['controlled']!=true)){claimed=null;device=null;pending.clear();deviceActions.clear();}
           else if(device!=null&&matches.isNotEmpty&&!(matches.first['devices'] as List).any((d)=>d['id']==device)){device=null;pending.clear();}
         });break;
-      case 'claimed':setState((){claimed=m['gateway'];device=null;notifications.clear();frames=0;drops=0;});break;
+      case 'claimed':setState((){claimed=m['gateway'];device=null;deviceActions.clear();connectionNotice=null;notifications.clear();frames=0;drops=0;});break;
       case 'result':
-      case 'error':pending.remove(m['id']);log(jsonEncode(m));break;
+      case 'error':
+        final action=deviceActions.remove(m['id']);
+        if(action!=null&&action['gateway']==claimed){
+          if(m['type']=='result'&&m['ok']==true){
+            setState((){
+              if(action['op']=='connect')device=action['device'];
+              if(action['op']=='disconnect'&&device==action['device'])device=null;
+              connectionNotice=action['op']=='scan'?'Discovery refreshed':action['op']=='connect'?'Device connected':'Device disconnected';
+            });
+          }else{setState(()=>connectionNotice=m['error']?.toString()??'Device operation failed');}
+        }
+        pending.remove(m['id']);log(jsonEncode(m));break;
       case 'batch':
         if(m['gateway']==claimed){for(final f in (m['frames'] as List).cast<Map<String,dynamic>>()){notifications.insert(0,f);frames++;}if(notifications.length>250)notifications.removeRange(250,notifications.length);drops=(m['dropped'] as int?)??drops;}
         send({'type':'ack','gateway':m['gateway'],'seq':m['seq']});break;
@@ -129,14 +142,29 @@ class _ConsoleState extends State<Console>{
     }catch(_){if(mounted)setState(()=>status='Could not sign out. Try again.');}
     finally{if(mounted)setState(()=>authBusy=false);}
   }
+  void deviceAction(String op,{String? id}){
+    if(claimed==null||deviceActions.isNotEmpty||pending.isNotEmpty)return;
+    final selected=claimed!;
+    final matches=gateways.where((g)=>g['id']==selected&&g['remoteDiscovery']==true&&g['online']==true);
+    if(matches.isEmpty)return;
+    final requestId='r${++counter}';
+    setState((){
+      deviceActions[requestId]={'gateway':selected,'op':op,if(id!=null)'device':id};
+      connectionNotice=op=='scan'?'Scanning for Mudra devices…':op=='connect'?'Connecting…':'Disconnecting…';
+    });
+    send({'type':'command','id':requestId,'gateway':selected,'op':op,if(id!=null)'device':id});
+    Timer(const Duration(seconds:60),(){
+      if(deviceActions.remove(requestId)!=null&&mounted)setState(()=>connectionNotice='Request timed out. Check the actual device connection state before retrying.');
+    });
+  }
   void request(String op){
-    if(claimed==null||device==null||pending.length>=16)return;
+    if(claimed==null||device==null||pending.length>=16||deviceActions.isNotEmpty)return;
     final id='r${++counter}';pending.add(id);
     send({'type':'command','id':id,'gateway':claimed,'device':device,'op':op,'service':service.text.trim(),'characteristic':characteristic.text.trim(),'hex':command.text.replaceAll(RegExp(r'\s+'),''),'withResponse':withResponse});
     log('Sent $op ($id)');
     Timer(const Duration(seconds:30),(){if(pending.remove(id)&&mounted)log('$id timed out; outcome unknown. Do not blindly retry writes.');});
   }
-  void release(){if(claimed!=null)send({'type':'release','gateway':claimed});setState((){claimed=null;device=null;pending.clear();});}
+  void release(){if(claimed!=null)send({'type':'release','gateway':claimed});setState((){claimed=null;device=null;pending.clear();deviceActions.clear();connectionNotice=null;});}
   @override void dispose(){disposed=true;releaseTimer?.cancel();retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
   Future<void> checkReleases()async{
     if(checkingRelease||!mounted)return;
@@ -234,8 +262,31 @@ class _ConsoleState extends State<Console>{
       for(final g in gateways)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[Expanded(child:Text(g['name'],style:Theme.of(context).textTheme.titleMedium)),Icon(Icons.circle,size:12,color:g['online']==true?Colors.greenAccent:Colors.grey),const SizedBox(width:8),Text(g['online']==true?'Online':'Offline')]),
         if(g['online']==true)Text(g['revision']==null?'Legacy bridge · install current build':g['revision']==releaseRevision?'Build $releaseLabel · matches website':'Build '+(g['revision'] as String).substring(0,12)+' · differs from website',style:Theme.of(context).textTheme.bodySmall),
-        Wrap(spacing:8,children:[if(claimed==g['id'])OutlinedButton(onPressed:release,child:const Text('Release control'))else FilledButton(onPressed:g['online']==true&&claimed==null?()=>send({'type':'claim','gateway':g['id']}):null,child:Text(g['controlled']==true?'In use':'Connect remotely')),TextButton(onPressed:()async{final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Revoke gateway?'),content:const Text('This disconnects the gateway and invalidates its credential.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Revoke'))]));if(yes==true)await revoke(g['id']);},child:const Text('Revoke'))]),
-        for(final d in g['devices'] as List)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.bluetooth_connected),title:Text(d['name']),subtitle:Text(d['writable']==true?'Read / write approved':'Read only'),selected:claimed==g['id']&&device==d['id'],onTap:claimed==g['id']?()=>setState(()=>device=d['id']):null),
+        Wrap(spacing:8,children:[if(claimed==g['id'])OutlinedButton(onPressed:release,child:const Text('Release control'))else FilledButton(onPressed:g['online']==true&&claimed==null?()=>send({'type':'claim','gateway':g['id']}):null,child:Text(g['controlled']==true?'In use':'Use this computer')),TextButton(onPressed:()async{final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Revoke gateway?'),content:const Text('This disconnects the gateway and invalidates its credential.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Revoke'))]));if(yes==true)await revoke(g['id']);},child:const Text('Revoke'))]),
+        if(claimed==g['id'])...[
+          const Divider(),
+          Row(children:[Expanded(child:Text('Available Mudra devices',style:Theme.of(context).textTheme.titleMedium)),
+            IconButton(tooltip:'Refresh devices',onPressed:g['remoteDiscovery']==true&&deviceActions.isEmpty&&pending.isEmpty?()=>deviceAction('scan'):null,icon:const Icon(Icons.refresh))]),
+          if(g['remoteDiscovery']!=true)const Text('Enable Connect devices from Mudra Web once in the native bridge. Existing locally connected devices remain available.'),
+          if(g['scanning']==true)const LinearProgressIndicator(),
+          if(connectionNotice!=null)Text(connectionNotice!),
+          if(g['discoveryError']!=null)Text(g['discoveryError'].toString()),
+          if(g['remoteDiscovery']==true&&(g['available'] as List? ?? []).isEmpty&&(g['devices'] as List).isEmpty&&g['scanning']!=true)
+            const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('No Mudra devices found. Power on your band and refresh.')),
+          for(final d in (g['available'] as List? ?? []))Card(child:ListTile(
+            leading:const Icon(Icons.bluetooth),title:Text(d['name']),
+            subtitle:Text([if(d['system']==true)'System device',if(d['rssi']!=null)'${d['rssi']} dBm',d['id']].join(' · ')),
+            trailing:g['connecting']==d['id']?const SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)):
+              FilledButton(onPressed:deviceActions.isEmpty&&pending.isEmpty?()=>deviceAction('connect',id:d['id']):null,child:const Text('Connect')),
+          )),
+          if((g['devices'] as List).isNotEmpty)Text('Connected devices',style:Theme.of(context).textTheme.titleMedium),
+        ],
+        for(final d in g['devices'] as List)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.bluetooth_connected),title:Text(d['name']),subtitle:Text(d['writable']==true?'Connected · Read / write':'Connected · Read only'),selected:claimed==g['id']&&device==d['id'],onTap:claimed==g['id']?()=>setState(()=>device=d['id']):null,
+          trailing:claimed==g['id']?Wrap(spacing:6,children:[
+            TextButton(onPressed:()=>setState(()=>device=d['id']),child:const Text('Open')),
+            if(g['remoteDiscovery']==true)IconButton(tooltip:'Disconnect device',onPressed:deviceActions.isEmpty&&pending.isEmpty?()=>deviceAction('disconnect',id:d['id']):null,icon:const Icon(Icons.link_off)),
+          ]):null),
+
       ]))),
       if(device!=null)...[
         const SizedBox(height:24),Text('GATT console',style:Theme.of(context).textTheme.titleLarge),
