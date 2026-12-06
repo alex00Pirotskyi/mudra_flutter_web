@@ -43,9 +43,9 @@ For already-built assets, run `make deploy-only`. For a Windows native bridge bu
 2. Click Sign in with browser, sign in or register, match the confirmation code and click Link computer. The bridge connects automatically and remembers the account. The hosted relay URL is built in. Override for another environment at build time with `--dart-define=RELAY_URL=https://your-host`.
 3. Select your nearby Mudra using Connect & allow control. This explicitly approves remote writes; you can disable writes locally at any time.
 4. Open the website on any computer and sign in to the same account. Claim the gateway and select the connected device. Keep the bridge running on the Bluetooth host.
-5. Stop the bridge locally or revoke its gateway on the website. Pairing expires after five minutes. Gateway credentials expire after 90 days; browser sessions persist for up to 14 days. The legacy manual gateway creation route remains available for compatibility.
+5. Stop the bridge locally or revoke its gateway on the website. Pairing expires after five minutes. Gateway credentials expire after 90 days; new browser sessions persist for up to 90 days by default. Existing 14-day sessions retain their original expiry. The legacy manual gateway creation route remains available for compatibility.
 
-Verify login, account isolation and actual device communication before using real research data. macOS/mobile packaging and permissions require platform-specific verification; they are not supported release targets yet.
+Verify login, account isolation and actual device communication before using real research data. macOS universal app builds are checked by CI. Only signed and notarized macOS DMGs will be publicly distributed. Real hardware testing remains required; mobile is not a release target.
 
 ## Design
 
@@ -59,3 +59,5 @@ Verify login, account isolation and actual device communication before using rea
 ## Verification
 
 `make test` installs relay dependencies and runs protocol validation and password hashing and authentication utility tests. GitHub CI also syntax-checks the relay, compiles Flutter Web and Windows bridge, builds an Inno Setup executable with the app-local Visual C++ runtime, and smoke-tests installation and uninstallation before publishing. Cloudflare integration tests, rate-limit hardening, credential rotation UX, hardware streaming tests, and independent security review are required before production.
+
+The website offers **Install macOS Bridge** alongside Windows. The Mac download uses a separate public release and is not available until signing and notarization succeed. The bridge bundle identifier is `com.mudra.web.bridge`.

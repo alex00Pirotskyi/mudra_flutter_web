@@ -3,7 +3,7 @@ import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, validateS
 import {normalizeEmail,validPassword,validRecovery,accountId,hashPassword,verifyPassword,equalHex,consumeLimit,randomSecret,sha256} from './password-auth.mjs';
 
 const SESSION = '__Host-mudra_session';
-const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
+const SESSION_MS = 90 * 24 * 60 * 60 * 1000;
 const GATEWAY_MS = 90 * 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 const hex = bytes => [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -79,6 +79,7 @@ export default {async fetch(req,env){
     if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
     if(req.method==='POST'&&u.pathname.startsWith('/auth/pair/'))return await pairRequest(req,env,u);
     if(req.method==='GET'&&u.pathname==='/download/windows')return new Response(null,{status:302,headers:{Location:'https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/windows-demo/MudraBridgeSetup.exe','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+    if(req.method==='GET'&&u.pathname==='/download/macos')return new Response(null,{status:302,headers:{Location:'https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/macos-demo/MudraBridge-macOS.dmg','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
     if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
@@ -92,7 +93,7 @@ export default {async fetch(req,env){
     const body=req.method==='GET'||req.method==='HEAD'?undefined:await req.text();
     if(body&&body.length>MAX_COMMAND)return json({error:'Request too large'},413);
     const r=await object(env,cred.uid).fetch(new Request('https://internal'+u.pathname,{method:req.method,headers:h,body}));
-    if(u.pathname==='/api/logout'&&r.ok){return new Response(r.body,{status:r.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':cookie(SESSION,'',0)}});}
+    if(u.pathname==='/api/logout'&&(r.ok||r.status===401)){return new Response(r.body,{status:r.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':cookie(SESSION,'',0)}});}
     return r;
   } catch {return json({error:'Relay temporarily unavailable'},503);}
 }};

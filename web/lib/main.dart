@@ -135,9 +135,13 @@ class _ConsoleState extends State<Console>{
   @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
-    if(pairId==null)Align(alignment:Alignment.centerLeft,child:FilledButton.icon(onPressed:(){browser.window.location.assign('/download/windows');},icon:const Icon(Icons.download),label:const Text('Install Windows Bridge'))),
-    if(pairId==null)const Padding(padding:EdgeInsets.only(top:8,bottom:16),child:Text('Download the Windows setup app on the computer near your Mudra. No installation is needed on the computer controlling it.')),
-    if(!signedIn)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    if(pairId==null)Wrap(spacing:12,runSpacing:8,children:[
+      FilledButton.icon(onPressed:(){browser.window.location.assign('/download/windows');},icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge')),
+      FilledButton.icon(onPressed:(){browser.window.location.assign('/download/macos');},icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
+    ]),
+    if(pairId==null)const Padding(padding:EdgeInsets.only(top:8,bottom:16),child:Text('Install the bridge only on the computer near your Mudra.')),
+    if(loading)const Center(child:Padding(padding:EdgeInsets.all(24),child:CircularProgressIndicator())),
+    if(!signedIn&&!loading)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(resetting?'Reset password':creating?'Create your account':'Welcome to Mudra',style:Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height:16),
       TextField(controller:email,enabled:!authBusy,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:const InputDecoration(labelText:'Email',border:OutlineInputBorder())),
@@ -151,9 +155,11 @@ class _ConsoleState extends State<Console>{
       TextField(controller:password,enabled:!authBusy,obscureText:true,autofillHints:[creating||resetting?AutofillHints.newPassword:AutofillHints.password],decoration:InputDecoration(labelText:resetting?'New password':'Password',border:const OutlineInputBorder()),onSubmitted:(_){if(!loading&&!authBusy)unawaited(submitEmail());}),
       if(!creating&&!resetting)Align(alignment:Alignment.centerRight,child:TextButton(onPressed:authBusy?null:()=>setState((){resetting=true;password.clear();}),child:const Text('Forgot password?'))),
       const SizedBox(height:12),
+      const Text('You will stay signed in on this browser for up to 90 days.',style:TextStyle(fontSize:12)),
+      const SizedBox(height:8),
       FilledButton(onPressed:loading||authBusy?null:()=>unawaited(submitEmail()),child:Text(resetting?'Reset password':creating?'Create account':'Sign in')),
       TextButton(onPressed:authBusy?null:()=>setState((){creating=!creating&&!resetting;resetting=false;password.clear();recovery.clear();}),child:Text(creating||resetting?'Back to sign in':'New here? Create account')),
-      if(authBusy||loading)const LinearProgressIndicator(),
+      if(authBusy)const LinearProgressIndicator(),
     ]))))),
     if(signedIn)...[
       if(pairId!=null)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

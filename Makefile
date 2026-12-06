@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help test web relay-deps deploy deploy-only bridge-windows
+.PHONY: help test web relay-deps deploy deploy-only bridge-windows bridge-macos macos-release
 
 help:
 	@echo "make deploy          Test, build Flutter Web, and deploy Cloudflare Worker"
@@ -27,3 +27,9 @@ deploy-only:
 
 bridge-windows:
 	cd bridge && flutter create --platforms=windows --project-name mudra_bridge . && flutter pub get && flutter build windows --release
+
+bridge-macos:
+	bash installer/build_macos.sh
+
+macos-release: bridge-macos
+	bash installer/release_macos.sh

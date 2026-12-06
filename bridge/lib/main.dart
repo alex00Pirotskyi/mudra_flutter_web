@@ -20,7 +20,7 @@ class Gateway extends StatefulWidget {
 class _GatewayState extends State<Gateway> {
   static const relayOrigin=String.fromEnvironment('RELAY_URL',defaultValue:'https://mudra-web.alex-pirotskiy.workers.dev');
   final token=TextEditingController();
-  final storage=const FlutterSecureStorage();
+  final storage=const FlutterSecureStorage(mOptions:MacOsOptions(accountName:'MudraBridge',useDataProtectionKeyChain:false));
   final devices=<String,BleDevice>{};
   final approved=<String,BleDevice>{};
   final writable=<String>{};

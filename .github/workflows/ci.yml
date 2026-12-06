@@ -93,3 +93,23 @@ jobs:
           fi
           gh release upload windows-demo dist/MudraBridgeSetup.exe --clobber
           gh release edit windows-demo --notes "Rolling unsigned Windows installer from commit $GITHUB_SHA. Run MudraBridgeSetup.exe to install and launch. No Flutter or Git required."
+  bridge-macos:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build and verify universal macOS app
+        run: bash installer/build_macos.sh
+      - name: Archive development app (not a public installer)
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent "bridge/build/macos/Build/Products/Release/Mudra Bridge.app" dist/MudraBridge-macOS-development.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudra-bridge-macos-development
+          path: dist/MudraBridge-macOS-development.zip
+          if-no-files-found: error
