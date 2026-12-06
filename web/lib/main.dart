@@ -18,6 +18,8 @@ class _ConsoleState extends State<Console>{
   bool authBusy=false,creating=false,resetting=false,pairBusy=false;
   String? pairId=Uri.base.queryParameters['pair'];
   Map<String,dynamic>? pairInfo;
+  bool installerBusy=false;
+  String? installerNotice;
   String? pairError;
   String? login,claimed,device;String status='Checking session';int counter=0,frames=0,drops=0;bool signedIn=false,withResponse=true,loading=true,disposed=false;
   @override void initState(){super.initState();if(pairId!=null&&!RegExp(r'^[a-f0-9]{64}$').hasMatch(pairId!))pairId=null;unawaited(init());refresh=Timer.periodic(const Duration(milliseconds:100),(_){if(mounted&&claimed!=null)setState((){});});}
@@ -133,13 +135,35 @@ class _ConsoleState extends State<Console>{
   }
   void release(){if(claimed!=null)send({'type':'release','gateway':claimed});setState((){claimed=null;device=null;pending.clear();});}
   @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
+  Future<void> downloadInstaller(String platform)async{
+    if(installerBusy)return;
+    final path='/download/$platform';
+    setState((){installerBusy=true;installerNotice='Checking installer availability…';});
+    try{
+      final check=await http.head(api(path)).timeout(const Duration(seconds:15));
+      if(!mounted)return;
+      if(check.statusCode!=200){
+        setState(()=>installerNotice=check.statusCode==404?'This installer is not published yet. Please try again after the release build.':'Download temporarily unavailable. Please try again.');
+        return;
+      }
+      final link=browser.document.createElement('a') as browser.HTMLAnchorElement;
+      link.href=api(path).toString();
+      link.download=platform=='windows'?'MudraBridgeSetup.exe':'MudraBridge-macOS.dmg';
+      browser.document.body?.appendChild(link);
+      link.click();
+      link.remove();
+      setState(()=>installerNotice='Download requested. Check your browser downloads.');
+    }catch(_){if(mounted)setState(()=>installerNotice='Could not start the download. Please try again.');}
+    finally{if(mounted)setState(()=>installerBusy=false);}
+  }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
     if(pairId==null)Wrap(spacing:12,runSpacing:8,children:[
-      FilledButton.icon(onPressed:(){browser.window.location.assign('/download/windows');},icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge')),
-      FilledButton.icon(onPressed:(){browser.window.location.assign('/download/macos');},icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
+      FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('windows')),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge')),
+      FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('macos')),icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
     ]),
     if(pairId==null)const Padding(padding:EdgeInsets.only(top:8,bottom:16),child:Text('Install the bridge only on the computer near your Mudra.')),
+    if(pairId==null&&installerNotice!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:Text(installerNotice!)),
     if(loading)const Center(child:Padding(padding:EdgeInsets.all(24),child:CircularProgressIndicator())),
     if(!signedIn&&!loading)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Text(resetting?'Reset password':creating?'Create your account':'Welcome to Mudra',style:Theme.of(context).textTheme.headlineSmall),

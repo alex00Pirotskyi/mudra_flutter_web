@@ -39,7 +39,7 @@ For already-built assets, run `make deploy-only`. For a Windows native bridge bu
 
 ### Connect a device
 
-1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users open [Mudra Web](https://mudra-web.alex-pirotskiy.workers.dev/) and click **Install Windows Bridge**, then run `MudraBridgeSetup.exe`. The website redirects to the public GitHub Release asset, published after successful CI, so no GitHub account or ZIP extraction is needed. Setup installs per user, creates Start menu and desktop shortcuts, and offers to launch the bridge. The demo is unsigned and Windows may display a SmartScreen warning.
+1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users open [Mudra Web](https://mudra-web.alex-pirotskiy.workers.dev/) and click **Install Windows Bridge**, then run `MudraBridgeSetup.exe`. The website checks availability and streams the public GitHub Release asset as a same-origin download, published after successful CI, so no GitHub account or ZIP extraction is needed. Unpublished installers show an inline message instead of opening a GitHub 404 page. Setup installs per user, creates Start menu and desktop shortcuts, and offers to launch the bridge. The demo is unsigned and Windows may display a SmartScreen warning.
 2. Click Sign in with browser, sign in or register, match the confirmation code and click Link computer. The bridge connects automatically and remembers the account. The hosted relay URL is built in. Override for another environment at build time with `--dart-define=RELAY_URL=https://your-host`.
 3. Select your nearby Mudra using Connect & allow control. This explicitly approves remote writes; you can disable writes locally at any time.
 4. Open the website on any computer and sign in to the same account. Claim the gateway and select the connected device. Keep the bridge running on the Bluetooth host.
@@ -77,3 +77,5 @@ For CI publication, create a restricted `macos-signing` GitHub environment, rest
 - `APPLE_APP_SPECIFIC_PASSWORD` (notarization)
 
 Run [Release trusted macOS installer](https://github.com/alex00Pirotskyi/mudra_flutter_web/actions/workflows/release-macos.yml) from main. This builds, signs inside-out with hardened runtime and timestamp, notarizes app and DMG, staples both tickets, assesses with Gatekeeper and publishes only if all checks pass. Regular CI does not access signing secrets or publish unsigned Mac installers. TestFlight would require a separate App Store Connect app and beta configuration; it is not used for this distribution path.
+
+Both `/download/windows` and `/download/macos` support HEAD availability checks and stream published installer files with attachment filenames. Installer bytes are not stored in the Worker or buffered in memory.

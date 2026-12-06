@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { installerDownload } from './downloads.mjs';
 import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, validateState } from './protocol.mjs';
 import {normalizeEmail,validPassword,validRecovery,accountId,hashPassword,verifyPassword,equalHex,consumeLimit,randomSecret,sha256} from './password-auth.mjs';
 
@@ -78,8 +79,7 @@ export default {async fetch(req,env){
   try {
     if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
     if(req.method==='POST'&&u.pathname.startsWith('/auth/pair/'))return await pairRequest(req,env,u);
-    if(req.method==='GET'&&u.pathname==='/download/windows')return new Response(null,{status:302,headers:{Location:'https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/windows-demo/MudraBridgeSetup.exe','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
-    if(req.method==='GET'&&u.pathname==='/download/macos')return new Response(null,{status:302,headers:{Location:'https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/macos-demo/MudraBridge-macOS.dmg','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+    if(u.pathname.startsWith('/download/'))return await installerDownload(req);
     if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
