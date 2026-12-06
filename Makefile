@@ -2,7 +2,7 @@
 .PHONY: help test web relay-deps deploy deploy-only bridge-windows bridge-macos macos-release
 
 help:
-	@echo "make deploy          Test, build Flutter Web, and deploy Cloudflare Worker"
+	@echo "make deploy          Test, build web, sign Windows installer locally on Windows, and deploy"
 	@echo "make deploy-only     Deploy already-built web assets"
 	@echo "make test            Run relay protocol tests"
 	@echo "make web             Build Flutter Web release"
@@ -20,7 +20,7 @@ relay-deps:
 	cd relay && npm install --no-audit --no-fund
 
 deploy: test web relay-deps
-	$(MAKE) deploy-only
+	node --env-file-if-exists=relay/.deploy.env scripts/deploy.mjs --local-windows
 
 deploy-only:
 	node --env-file-if-exists=relay/.deploy.env scripts/deploy.mjs

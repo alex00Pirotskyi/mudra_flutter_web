@@ -54,3 +54,25 @@ test('self-signed demo uses a distinct versioned attachment',async()=>{
   });
   assert.equal(r.headers.get('Content-Disposition'),'attachment; filename="MudraBridgeSetup-test-signed-0123456789ab.exe"');
 });
+
+test('locally signed installer uses only deployed static asset with revision and hash',async()=>{
+  const hash='a'.repeat(64), filename='MudraBridgeSetup-test-signed-0123456789ab-aaaaaaaaaaaa.exe';
+  const local={hash,assets:{fetch:async r=>{
+    assert.equal(new URL(r.url).pathname,'/_bridge_installers/'+rev+'/'+hash+'/'+filename);
+    return r.method==='HEAD'?new Response(null,{status:200}):binary();
+  }}};
+  const never=()=>{throw Error('must not fetch GitHub for local installer')};
+  const path='/download/windows-test-signed/'+rev;
+  const h=await installerDownload(req(path,'HEAD'),rev,never,local);
+  assert.equal(h.status,200);
+  const r=await installerDownload(req(path),rev,never,local);
+  assert.equal(r.status,200);
+  assert.equal(r.headers.get('Content-Disposition'),'attachment; filename="'+filename+'"');
+  assert.deepEqual([...new Uint8Array(await r.arrayBuffer())],[77,90,1,2]);
+});
+test('missing local signed installer never falls back to a different binary',async()=>{
+  const local={hash:'b'.repeat(64),assets:{fetch:async()=>new Response(null,{status:404})}};
+  const never=()=>{throw Error('unexpected GitHub fetch')};
+  const r=await installerDownload(req('/download/windows-test-signed/'+rev),rev,never,local);
+  assert.equal(r.status,404);
+});

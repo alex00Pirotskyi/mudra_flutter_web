@@ -1,4 +1,5 @@
-param([switch]$Signed)
+param([switch]$Signed,[switch]$LocalDemo)
+if ($Signed -and $LocalDemo) { throw 'Choose only one signing mode.' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $root 'bridge\build\windows\x64\runner\Release'
@@ -37,6 +38,24 @@ $revision = $env:GITHUB_SHA
 if (-not $revision) { $revision = (git -C $root rev-parse HEAD).Trim() }
 if ($revision -notmatch '^[a-f0-9]{40}$') { throw 'Invalid build revision' }
 $revisionArg = '/DBridgeRevision=' + $revision.Substring(0,12)
+if ($LocalDemo) {
+  $signtool = $env:MUDRA_SIGNTOOL
+  $thumb = $env:MUDRA_SIGN_THUMBPRINT
+  if (-not $signtool -or -not (Test-Path $signtool) -or $thumb -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Local signing tool and certificate required.' }
+  function Sign-LocalDemo([string]$file) {
+    & $signtool sign /fd SHA256 /sha1 $thumb /tr https://timestamp.digicert.com /td SHA256 $file
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed: $file" }
+    $signature = Get-AuthenticodeSignature -FilePath $file
+    # Self-signed publisher trust is not established. Do not install a root or
+    # silently accept digest errors, invalid certificates or missing signatures.
+    $expectedUntrusted = $signature.Status -eq 'NotTrusted' -or ($signature.Status -eq 'UnknownError' -and $signature.StatusMessage -match '0x800B0109|root certificate.*not trusted|certificate chain.*not trusted')
+    if (-not $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $thumb -or -not $signature.TimeStamperCertificate -or ($signature.Status -ne 'Valid' -and -not $expectedUntrusted)) {
+      throw "Unexpected signature status on ${file}: $($signature.Status) $($signature.StatusMessage)"
+    }
+    Write-Host "Signed with local test certificate: $file ($($signature.Status))"
+  }
+  Sign-LocalDemo (Join-Path $release 'mudra_bridge.exe')
+}
 if ($Signed) {
   $signtool = $env:MUDRA_SIGNTOOL
   $thumb = $env:MUDRA_SIGN_THUMBPRINT
@@ -65,4 +84,5 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed: $LASTEXITCODE" }
 $setup = Join-Path $dist 'MudraBridgeSetup.exe'
 if (-not (Test-Path $setup)) { throw 'Setup executable not created.' }
 if ($Signed) { Assert-TrustedSignature $setup $true }
+if ($LocalDemo) { Sign-LocalDemo $setup }
 Get-FileHash $setup -Algorithm SHA256

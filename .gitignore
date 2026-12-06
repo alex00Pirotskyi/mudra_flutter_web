@@ -12,3 +12,7 @@ relay/.deploy.env
 relay/.deploy-tmp-*/
 
 /dist/
+
+# Signing private keys never belong in this public source repository.
+*.pfx
+*.p12

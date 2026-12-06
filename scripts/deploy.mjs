@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync,readFileSync,mkdirSync,writeFileSync,rmSync,statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root=dirname(dirname(fileURLToPath(import.meta.url))),relay=join(root,'relay');
@@ -11,6 +12,27 @@ if(git.status!==0||!/^[a-f0-9]{40}$/.test(revision)){console.error('Cannot ident
 const tracked=spawnSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'});
 if(tracked.status!==0||tracked.stdout.trim()){console.error('Commit tracked source changes before deploying a versioned installer.');process.exit(1);}
 console.log('Mudra Web / bridge revision: '+revision);
-const result=spawnSync('npm',['run','deploy','--','--var','BRIDGE_REVISION:'+revision],{cwd:relay,stdio:'inherit',env:process.env,shell:process.platform==='win32'});
+const staged=join(root,'web','build','web','_bridge_installers');
+rmSync(staged,{recursive:true,force:true});
+let localHash='none';
+if(process.platform==='win32'&&process.argv.includes('--local-windows')){
+  const signed=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(root,'installer','build-local-windows.ps1'),'-Revision',revision],{cwd:root,stdio:'inherit',env:process.env});
+  if(signed.error)throw signed.error;
+  if(signed.status!==0){console.error('Local Windows installer build/signing failed. No deployment made.');process.exit(signed.status??1);}
+  const current=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'});
+  const clean=spawnSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'});
+  if(current.status!==0||current.stdout.trim()!==revision||clean.status!==0||clean.stdout.trim()){console.error('Source changed during build; refusing mismatched deployment.');process.exit(1);}
+  const file=join(root,'dist','MudraBridgeSetup.exe');
+  if(!existsSync(file)||statSync(file).size===0||statSync(file).size>25*1024*1024){console.error('Installer is missing or exceeds the 25 MiB Workers asset limit.');process.exit(1);}
+  const bytes=readFileSync(file);
+  if(bytes[0]!==0x4d||bytes[1]!==0x5a){console.error('Installer is not a Windows executable.');process.exit(1);}
+  localHash=createHash('sha256').update(bytes).digest('hex');
+  const filename='MudraBridgeSetup-test-signed-'+revision.slice(0,12)+'-'+localHash.slice(0,12)+'.exe';
+  const target=join(staged,revision,localHash);
+  mkdirSync(target,{recursive:true});
+  writeFileSync(join(target,filename),bytes);
+  console.log('Staged signed installer: '+filename+' (SHA-256 '+localHash+')');
+}
+const result=spawnSync('npm',['run','deploy','--','--var','BRIDGE_REVISION:'+revision,'--var','BRIDGE_LOCAL_WINDOWS_SHA256:'+localHash],{cwd:relay,stdio:'inherit',env:process.env,shell:process.platform==='win32'});
 if(result.error)throw result.error;
 process.exitCode=result.status??1;

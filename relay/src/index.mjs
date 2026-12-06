@@ -79,7 +79,7 @@ export default {async fetch(req,env){
   try {
     if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
     if(req.method==='POST'&&u.pathname.startsWith('/auth/pair/'))return await pairRequest(req,env,u);
-    if(u.pathname.startsWith('/download/'))return await installerDownload(req,env.BRIDGE_REVISION);
+    if(u.pathname.startsWith('/download/'))return await installerDownload(req,env.BRIDGE_REVISION,fetch,{hash:env.BRIDGE_LOCAL_WINDOWS_SHA256,assets:env.ASSETS});
     if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
