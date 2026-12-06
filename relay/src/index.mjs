@@ -38,10 +38,46 @@ async function authenticate(req,env,url){
   response.headers.append('Set-Cookie',cookie(SESSION,uid+'.'+saved.id+'.'+saved.secret,Math.floor((saved.expires-Date.now())/1000)));
   return response;
 }
+const PAIR_MS=5*60*1000;
+const pairIdOk=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
+const pairObject=(env,id)=>object(env,'pair:'+id);
+async function pairRequest(req,env,url){
+  const action=url.pathname.split('/').pop();
+  if(!['start','poll','info','approve'].includes(action))return json({error:'Unknown pairing action'},404);
+  const native=action==='start'||action==='poll';
+  if(native?!!req.headers.get('Origin'):req.headers.get('Origin')!==url.origin)return json({error:'Origin rejected'},403);
+  let body;try{body=await readSmallJson(req);}catch{return json({error:'Invalid request'},400);}
+  if(action==='start'){
+    const ip=req.headers.get('CF-Connecting-IP')||'unknown';
+    const limit=await object(env,'auth-rate:'+sha256(ip)).fetch('https://internal/auth-limit',{method:'POST',body:JSON.stringify({op:'pair'})});
+    if(!limit.ok)return json({error:'Too many pairing attempts'},429);
+    const id=randomSecret(),secret=randomSecret(),name=String(body?.name||'Mudra Bridge').trim().slice(0,80)||'Mudra Bridge';
+    const result=await pairObject(env,id).fetch('https://internal/pair-create',{method:'POST',body:JSON.stringify({id,name,hash:sha256(secret)})});
+    if(!result.ok)return result;
+    return json({id,secret,code:id.slice(0,6).toUpperCase()});
+  }
+  const id=body?.id;
+  if(!pairIdOk(id))return json({error:'Invalid link'},400);
+  if(action==='poll'){
+    if(!pairIdOk(body.secret))return json({error:'Invalid link'},400);
+    const result=await pairObject(env,id).fetch('https://internal/pair-poll',{method:'POST',body:JSON.stringify({hash:sha256(body.secret)})});
+    if(!result.ok)return result;
+    const m=await result.json();
+    return m.status==='approved'?json({status:'approved',login:m.login,token:m.uid+'.'+id+'.'+body.secret}):json({status:'pending'});
+  }
+  const cred=parseCredential(readCookie(req,SESSION));
+  if(!cred)return json({error:'Sign in first'},401);
+  const h={'x-role':'browser','x-id':cred.id,'x-hash':sha256(cred.secret),'x-account':cred.uid};
+  const verified=await object(env,cred.uid).fetch('https://internal/api/me',{headers:h});
+  if(!verified.ok)return json({error:'Sign in first'},401);
+  const login=(await verified.json()).login;
+  return pairObject(env,id).fetch('https://internal/pair-'+action,{method:'POST',body:JSON.stringify({uid:cred.uid,sessionId:cred.id,sessionHash:h['x-hash'],login})});
+}
 export default {async fetch(req,env){
   const u=new URL(req.url);
   try {
     if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
+    if(req.method==='POST'&&u.pathname.startsWith('/auth/pair/'))return await pairRequest(req,env,u);
     if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
@@ -61,15 +97,45 @@ export default {async fetch(req,env){
 }};
 
 export class AccountRelay extends DurableObject {
-  constructor(ctx,env){super(ctx,env);this.ctx=ctx;}
+  constructor(ctx,env){super(ctx,env);this.ctx=ctx;this.env=env;}
   async fetch(req){
     const path=new URL(req.url).pathname, store=this.ctx.storage;
+    if(path==='/pair-create'&&req.method==='POST'){
+      const body=await req.json();
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        if(await store.get('pair'))return json({error:'Link already exists'},409);
+        const expires=Date.now()+PAIR_MS;
+        await store.put('pair',{...body,expires});
+        await store.setAlarm(expires);
+        return json({ok:true});
+      });
+    }
+    if(['/pair-poll','/pair-info','/pair-approve'].includes(path)&&req.method==='POST'){
+      const body=await req.json();
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        const p=await store.get('pair');
+        if(!p||p.expires<=Date.now())return json({error:'Link expired. Restart linking in Mudra Bridge.'},410);
+        if(path==='/pair-poll'){
+          if(!equalHex(p.hash,body.hash))return json({error:'Invalid link'},401);
+          return p.uid?json({status:'approved',uid:p.uid,login:p.login}):json({status:'pending'});
+        }
+        if(p.uid)return json({error:'Computer already linked'},409);
+        if(path==='/pair-info')return json({name:p.name,code:p.id.slice(0,6).toUpperCase()});
+        // Only the account owning a valid browser session can create a gateway.
+        // The gateway secret never travels to the browser.
+        const h={'x-role':'browser','x-id':body.sessionId,'x-hash':body.sessionHash,'x-account':body.uid};
+        const result=await object(this.env,body.uid).fetch('https://internal/pair-gateway',{method:'POST',headers:h,body:JSON.stringify({id:p.id,name:p.name,hash:p.hash})});
+        if(!result.ok)return result;
+        await store.put('pair',{...p,uid:body.uid,login:body.login});
+        return json({ok:true});
+      });
+    }
     // Internal-only endpoints: the edge Worker never routes public requests here.
     if(path==='/auth-limit'&&req.method==='POST'){
       const {op}=await req.json();
       return this.ctx.blockConcurrencyWhile(async()=>{
-        const key=op==='register'?'signup':'attempt',now=Date.now();
-        const r=consumeLimit(await store.get(key),now,op==='register'?5:30,15*60*1000);
+        const key=op==='register'?'signup':op==='pair'?'pair':'attempt',now=Date.now();
+        const r=consumeLimit(await store.get(key),now,op==='register'?5:op==='pair'?10:30,15*60*1000);
         await store.put(key,r.record);
         return json({ok:r.allowed},r.allowed?200:429);
       });
@@ -130,6 +196,20 @@ export class AccountRelay extends DurableObject {
       return new Response(null,{status:101,webSocket:client});
     }
     if(role!=='browser')return json({error:'Forbidden'},403);
+    if(path==='/pair-gateway'&&req.method==='POST'){
+      const p=await req.json();
+      if(!pairIdOk(p.id)||!pairIdOk(p.hash))return json({error:'Invalid pairing'},400);
+      const key='g:'+p.id;
+      const result=await this.ctx.blockConcurrencyWhile(async()=>{
+        const old=await store.get(key);
+        if(old)return equalHex(old.hash,p.hash)?json({ok:true}):json({error:'Gateway conflict'},409);
+        const gateways=await store.list({prefix:'g:'});
+        if(gateways.size>=20)return json({error:'Remove an old gateway first'},429);
+        await store.put(key,{id:p.id,name:String(p.name).slice(0,80),hash:p.hash,expires:Date.now()+GATEWAY_MS});
+        return json({ok:true});
+      });
+      if(result.ok)await this.broadcastList();return result;
+    }
     if(path==='/api/me'&&req.method==='GET')return json({login:rec.login});
     if(path==='/api/gateways'&&req.method==='GET')return json({gateways:await this.list()});
     if(path==='/api/gateways'&&req.method==='POST'){
@@ -153,6 +233,7 @@ export class AccountRelay extends DurableObject {
     }
     return json({error:'Unknown endpoint'},404);
   }
+  async alarm(){await this.ctx.storage.deleteAll();}
   live(tag){return this.ctx.getWebSockets(tag).find(s=>s.readyState===1&&s.deserializeAttachment()?.expires>Date.now());}
   send(s,msg){try{if(s&&s.readyState===1&&s.deserializeAttachment()?.expires>Date.now()){s.send(JSON.stringify(msg));return true;}}catch{}return false;}
   close(s,code,reason){try{s.close(code,reason);}catch{}}

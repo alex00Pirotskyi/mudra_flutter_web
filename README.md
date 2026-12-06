@@ -39,10 +39,11 @@ For already-built assets, run `make deploy-only`. For a Windows native bridge bu
 
 ### Connect a device
 
-1. Open the deployed Worker URL in Chrome, sign in, add a gateway, and copy the one-time-displayed credential and HTTPS origin into the bridge.
-2. Enable remote access, scan, connect to a BLE device, and optionally approve writes locally.
-3. In Chrome, claim the gateway, select the device, discover services and issue GATT requests or subscribe to notifications.
-4. Stop the bridge locally or revoke its gateway from the website to revoke access. A gateway credential expires after 90 days. Browser sessions persist for up to 14 days.
+1. On a developer PC, double-click `run_bridge.bat` (builds if necessary). Other users download the `mudra-bridge-windows` CI artifact, extract the whole folder and open `mudra_bridge.exe`.
+2. Click Sign in with browser, sign in or register, match the confirmation code and click Link computer. The bridge connects automatically and remembers the account. The hosted relay URL is built in. Override for another environment at build time with `--dart-define=RELAY_URL=https://your-host`.
+3. Select your nearby Mudra using Connect & allow control. This explicitly approves remote writes; you can disable writes locally at any time.
+4. Open the website on any computer and sign in to the same account. Claim the gateway and select the connected device. Keep the bridge running on the Bluetooth host.
+5. Stop the bridge locally or revoke its gateway on the website. Pairing expires after five minutes. Gateway credentials expire after 90 days; browser sessions persist for up to 14 days. The legacy manual gateway creation route remains available for compatibility.
 
 Verify login, account isolation and actual device communication before using real research data. macOS/mobile packaging and permissions require platform-specific verification; they are not supported release targets yet.
 
@@ -52,7 +53,7 @@ Verify login, account isolation and actual device communication before using rea
 - Gateway connection and device approval are local. Writes are disabled until explicitly approved. One browser controller per gateway. Disconnect/revoke invalidates access. Gateway write operations are serialized and are never automatically retried by the application. GATT completion is not firmware confirmation.
 - Generic operations: discover/read/write/subscribe/unsubscribe. No proprietary firmware commands or keys are shipped. Notifications retain characteristic/service identity, sequence, hex bytes, host receive time and plugin timestamp where available. Bounded preview buffers, batching and one outstanding batch with acknowledgment. Preview can drop frames and is NOT a dataset recorder.
 - WebSocket transport uses JSON/hex initially for simplicity, not the final binary high-rate transport. Relay can see plaintext BLE payloads after TLS termination. Obtain device-user consent; do not use for sensitive recordings until a privacy review and end-to-end encryption are complete.
-- No public listening port on the bridge; outgoing WSS only.
+- No public listening port on the bridge; outgoing HTTPS and WSS only. Browser pairing uses a high-entropy expiring link, a separate native-only secret and explicit account confirmation. No credential copying.
 - Existing private MudraFlutter is unchanged. Full feature migration, platform-specific BLE adapter parity, local durable recording, signed installers, offline buffering, remote BLE scan/connect, and hardware acceptance testing are separate milestones.
 
 ## Verification

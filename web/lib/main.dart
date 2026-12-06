@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:web/web.dart' as browser;
 
 void main()=>runApp(MaterialApp(title:'Mudra Web',debugShowCheckedModeBanner:false,theme:ThemeData(colorSchemeSeed:const Color(0xff315a82),useMaterial3:true,brightness:Brightness.dark),home:const Console()));
 class Console extends StatefulWidget {
@@ -14,15 +15,18 @@ class _ConsoleState extends State<Console>{
   final email=TextEditingController(),password=TextEditingController(),recovery=TextEditingController();
   final entries=<String>[],gateways=<Map<String,dynamic>>[],notifications=<Map<String,dynamic>>[];
   final pending=<String>{}; WebSocketChannel? ws;StreamSubscription<dynamic>? subscription;Timer? retry,refresh;
-  bool authBusy=false,creating=false,resetting=false;
+  bool authBusy=false,creating=false,resetting=false,pairBusy=false;
+  String? pairId=Uri.base.queryParameters['pair'];
+  Map<String,dynamic>? pairInfo;
+  String? pairError;
   String? login,claimed,device;String status='Checking session';int counter=0,frames=0,drops=0;bool signedIn=false,withResponse=true,loading=true,disposed=false;
-  @override void initState(){super.initState();unawaited(init());refresh=Timer.periodic(const Duration(milliseconds:100),(_){if(mounted&&claimed!=null)setState((){});});}
+  @override void initState(){super.initState();if(pairId!=null&&!RegExp(r'^[a-f0-9]{64}$').hasMatch(pairId!))pairId=null;unawaited(init());refresh=Timer.periodic(const Duration(milliseconds:100),(_){if(mounted&&claimed!=null)setState((){});});}
   Uri api(String path)=>Uri.base.resolve(path);
   Future<void> init()async{
     try{
       final r=await http.get(api('/api/me')).timeout(const Duration(seconds:15));
       if(!mounted)return;
-      if(r.statusCode==200){setState((){login=jsonDecode(r.body)['login'];signedIn=true;loading=false;});connect();}
+      if(r.statusCode==200){setState((){login=jsonDecode(r.body)['login'];signedIn=true;loading=false;});connect();if(pairId!=null&&pairInfo==null&&!pairBusy)unawaited(loadPair());}
       else{clearConnection();setState((){loading=false;status=r.statusCode==401?'Sign in to your account':'Service unavailable (${r.statusCode})';});}
     }catch(_){if(mounted)setState((){loading=false;status='Relay unavailable';});}
   }
@@ -49,9 +53,37 @@ class _ConsoleState extends State<Console>{
           ])),actions:[FilledButton(onPressed:saved?()=>Navigator.of(c).pop():null,child:const Text('Continue'))]))));
       }
       if(!mounted)return;
-      setState((){login=data['login'];signedIn=true;creating=false;resetting=false;status='Connecting relay';});connect();
+      setState((){login=data['login'];signedIn=true;creating=false;resetting=false;status='Connecting relay';});connect();if(pairId!=null)unawaited(loadPair());
     }catch(_){if(mounted)setState(()=>status='Could not complete the request. Try again.');}
     finally{password.clear();recovery.clear();if(mounted)setState(()=>authBusy=false);}
+  }
+  void clearPair(){
+    if(!mounted)return;
+    setState((){pairId=null;pairInfo=null;pairError=null;});
+    browser.window.history.replaceState(null,'','/');
+  }
+  Future<void> loadPair() async {
+    if(!signedIn||pairId==null||pairBusy)return;
+    setState(()=>pairBusy=true);
+    try{
+      final r=await http.post(api('/auth/pair/info'),headers:{'Content-Type':'application/json'},body:jsonEncode({'id':pairId})).timeout(const Duration(seconds:15));
+      final m=jsonDecode(r.body) as Map<String,dynamic>;
+      if(!mounted)return;
+      setState((){if(r.statusCode==200){pairInfo=m;pairError=null;}else{pairError=m['error']?.toString()??'Link expired';}});
+    }catch(_){if(mounted)setState(()=>pairError='Unable to load this link.');}
+    finally{if(mounted)setState(()=>pairBusy=false);}
+  }
+  Future<void> approvePair() async {
+    if(!signedIn||pairId==null||pairBusy||pairInfo==null)return;
+    setState(()=>pairBusy=true);
+    try{
+      final r=await http.post(api('/auth/pair/approve'),headers:{'Content-Type':'application/json'},body:jsonEncode({'id':pairId})).timeout(const Duration(seconds:15));
+      final m=jsonDecode(r.body) as Map<String,dynamic>;
+      if(!mounted)return;
+      if(r.statusCode==200){clearPair();setState(()=>status='Computer linked. Waiting for Mudra Bridge.');}
+      else setState(()=>pairError=m['error']?.toString()??'Could not link computer');
+    }catch(_){if(mounted)setState(()=>pairError='Unable to link computer.');}
+    finally{if(mounted)setState(()=>pairBusy=false);}
   }
   void connect(){if(disposed||!signedIn||ws!=null)return;
     final uri=api('/ws/browser').replace(scheme:Uri.base.scheme=='https'?'wss':'ws');
@@ -129,6 +161,13 @@ class _ConsoleState extends State<Console>{
       if(authBusy||loading)const LinearProgressIndicator(),
     ]))))),
     if(signedIn)...[
+      if(pairId!=null)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Link this computer',style:Theme.of(context).textTheme.titleLarge),
+        if(pairInfo!=null)...[Text(pairInfo!['name'].toString()),Text('Code: '+pairInfo!['code'].toString()),const Text('Check that the code matches the one displayed in Mudra Bridge on your computer.'),],
+        if(pairError!=null)Text(pairError!),
+        if(pairBusy)const LinearProgressIndicator(),
+        Wrap(spacing:8,children:[FilledButton(onPressed:pairBusy||pairInfo==null?null:()=>unawaited(approvePair()),child:const Text('Link computer')),TextButton(onPressed:pairBusy?null:clearPair,child:const Text('Cancel'))]),
+      ]))),
       Text('Gateways',style:Theme.of(context).textTheme.titleLarge),
       Row(children:[Expanded(child:TextField(controller:name,decoration:const InputDecoration(labelText:'New gateway name'))),const SizedBox(width:12),FilledButton(onPressed:()=>unawaited(register()),child:const Text('Add gateway'))]),
       if(gateways.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('No registered gateways. Add one and paste its credential into the native bridge.')),
