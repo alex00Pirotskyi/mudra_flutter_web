@@ -1,0 +1,10 @@
+**/.dart_tool/
+**/build/
+**/.flutter-plugins*
+**/node_modules/
+**/.wrangler/
+**/.dev.vars
+**/.env
+**/.idea/
+**/.DS_Store
+**/ephemeral/

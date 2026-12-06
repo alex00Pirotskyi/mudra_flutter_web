@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mudra-web",
+  "main": "src/index.mjs",
+  "compatibility_date": "2025-11-01",
+  "assets": { "directory": "../web/build/web", "binding": "ASSETS", "run_worker_first": ["/api/*", "/auth/*", "/ws/*"] },
+  "durable_objects": { "bindings": [{ "name": "ACCOUNTS", "class_name": "AccountRelay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountRelay"] }],
+  "vars": { "GITHUB_CLIENT_ID": "", "GITHUB_ALLOWED_IDS": "" }
+}
