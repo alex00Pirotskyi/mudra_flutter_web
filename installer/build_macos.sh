@@ -7,7 +7,8 @@ if [[ ! -f macos/Runner/Info.plist ]]; then
 fi
 python3 "$root/installer/prepare_macos.py"
 flutter pub get
-flutter build macos --release
+revision="${GITHUB_SHA:-$(git rev-parse HEAD)}"
+flutter build macos --release --dart-define=BRIDGE_REVISION="$revision"
 app="$root/bridge/build/macos/Build/Products/Release/Mudra Bridge.app"
 [[ -d "$app" ]] || { echo "Expected Mudra Bridge.app not found"; exit 1; }
 plist="$app/Contents/Info.plist"

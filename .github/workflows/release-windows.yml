@@ -26,7 +26,7 @@ jobs:
         working-directory: bridge
       - run: flutter test test/discovery_test.dart
         working-directory: bridge
-      - run: flutter build windows --release
+      - run: flutter build windows --release --dart-define=BRIDGE_REVISION=$env:GITHUB_SHA
         working-directory: bridge
       - name: Sign application, installer and uninstaller; verify and test
         shell: pwsh
@@ -51,16 +51,14 @@ jobs:
         with:
           name: mudra-bridge-windows-signed
           path: dist
-      - name: Publish verified installer
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Publish versioned signed installer
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           (cd dist && sha256sum -c MudraBridgeSetup.sha256)
-          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
-          if [ "$current" != "$GITHUB_SHA" ]; then echo "Main changed; refusing stale package."; exit 1; fi
-          if ! gh release view windows-signed >/dev/null 2>&1; then
-            gh release create windows-signed --target "$GITHUB_SHA" --prerelease --title "Mudra Bridge for Windows" --notes "Authenticode-signed installer."
-          fi
-          gh release upload windows-signed dist/MudraBridgeSetup.exe dist/MudraBridgeSetup.sha256 --clobber
-          gh release edit windows-signed --notes "Timestamped Authenticode installer from commit $GITHUB_SHA. Installation and signature checks passed. New releases may still trigger reputation warnings."
+          bash installer/publish_version.sh windows-signed

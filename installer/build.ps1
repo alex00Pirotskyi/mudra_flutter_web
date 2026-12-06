@@ -33,6 +33,10 @@ else {
     if (-not (Test-Path $compiler)) { throw 'Install Inno Setup 6 to create the installer.' }
   }
 }
+$revision = $env:GITHUB_SHA
+if (-not $revision) { $revision = (git -C $root rev-parse HEAD).Trim() }
+if ($revision -notmatch '^[a-f0-9]{40}$') { throw 'Invalid build revision' }
+$revisionArg = '/DBridgeRevision=' + $revision.Substring(0,12)
 if ($Signed) {
   $signtool = $env:MUDRA_SIGNTOOL
   $thumb = $env:MUDRA_SIGN_THUMBPRINT
@@ -53,9 +57,9 @@ if ($Signed) {
   }
   # Inno signs setup, temporary setup copies and the uninstaller.
   $command = '/Smudra=$q' + $signtool + '$q sign /fd SHA256 /sha1 ' + $thumb + ' /tr https://timestamp.digicert.com /td SHA256 $f'
-  & $compiler '/DSignedRelease' $command (Join-Path $PSScriptRoot 'mudra_bridge.iss')
+  & $compiler $revisionArg '/DSignedRelease' $command (Join-Path $PSScriptRoot 'mudra_bridge.iss')
 } else {
-  & $compiler (Join-Path $PSScriptRoot 'mudra_bridge.iss')
+  & $compiler $revisionArg (Join-Path $PSScriptRoot 'mudra_bridge.iss')
 }
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed: $LASTEXITCODE" }
 $setup = Join-Path $dist 'MudraBridgeSetup.exe'

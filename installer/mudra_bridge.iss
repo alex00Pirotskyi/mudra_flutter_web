@@ -6,7 +6,10 @@ SignedUninstaller=yes
 #endif
 AppId={{7D594B34-D23B-4B57-AEB4-41B469303583}
 AppName=Mudra Bridge
-AppVersion=0.1.0
+#ifndef BridgeRevision
+#define BridgeRevision "local"
+#endif
+AppVersion=0.1.0+{#BridgeRevision}
 AppPublisher=Mudra
 AppPublisherURL=https://mudra-web.alex-pirotskiy.workers.dev/
 AppSupportURL=https://mudra-web.alex-pirotskiy.workers.dev/

@@ -8,7 +8,9 @@ import 'ble_transport.dart';
 import 'discovery.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-void main() => runApp(const MaterialApp(debugShowCheckedModeBanner: false, home: Gateway()));
+const bridgeRevision=String.fromEnvironment('BRIDGE_REVISION',defaultValue:'local');
+String get buildLabel=>bridgeRevision.length==40?bridgeRevision.substring(0,12):'local';
+void main() => runApp(const MaterialApp(title:'Mudra Bridge',debugShowCheckedModeBanner: false, home: Gateway()));
 String hex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2,'0')).join();
 Uint8List unhex(String s) => Uint8List.fromList([for(int i=0;i<s.length;i+=2) int.parse(s.substring(i,i+2),radix:16)]);
 
@@ -116,7 +118,7 @@ class _GatewayState extends State<Gateway> {
   void cancelLink(){linkGeneration++;setState((){linking=false;pairingCode=null;status='Not linked';});}
   Future<void> openWeb() async {await launchUrl(Uri.parse(relayOrigin),mode:LaunchMode.externalApplication);}
   void send(Map<String,dynamic> message){try{socket?.add(jsonEncode(message));}catch(_){}}
-  void state(){send({'type':'state','devices':[for(final d in approved.values){'id':d.id,'name':d.name.substring(0,d.name.length.clamp(0,150).toInt()),'writable':writable.contains(d.id)}]});if(mounted)setState((){});}
+  void state(){send({'type':'state','revision':bridgeRevision,'devices':[for(final d in approved.values){'id':d.id,'name':d.name.substring(0,d.name.length.clamp(0,150).toInt()),'writable':writable.contains(d.id)}]});if(mounted)setState((){});}
   void flush(){
     if(socket==null||outstanding!=null||frames.isEmpty)return;
     final count=frames.length.clamp(0,64).toInt(),chunk=frames.sublist(0,count);
@@ -248,8 +250,9 @@ class _GatewayState extends State<Gateway> {
     unawaited(stopDiscovery().whenComplete(()=>ble.dispose()));
     token.dispose();super.dispose();
   }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra Bridge')),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:560),child:ListView(padding:const EdgeInsets.all(24),children:[
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text('Mudra Bridge · $buildLabel')),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:560),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(status,style:Theme.of(context).textTheme.headlineSmall),
+    Text('Build $buildLabel',style:Theme.of(context).textTheme.bodySmall),
     if(linkedEmail!=null)Text(linkedEmail!),
     if(!paired)...[
       const Text('Sign in once to link this computer to your Mudra account.'),

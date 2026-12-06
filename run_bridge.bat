@@ -17,7 +17,7 @@ if not exist windows\CMakeLists.txt call flutter create --platforms=windows --pr
 if errorlevel 1 goto fail
 call flutter pub get
 if errorlevel 1 goto fail
-call flutter build windows --release
+call flutter build windows --release --dart-define=BRIDGE_REVISION=%REV%
 if errorlevel 1 goto fail
 if defined REV echo %REV%>build\bridge-revision.txt
 popd

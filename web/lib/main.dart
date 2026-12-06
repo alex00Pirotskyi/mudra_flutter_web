@@ -19,10 +19,13 @@ class _ConsoleState extends State<Console>{
   String? pairId=Uri.base.queryParameters['pair'];
   Map<String,dynamic>? pairInfo;
   bool installerBusy=false;
-  String? installerNotice;
+  String? installerNotice,releaseRevision;
+  final releases=<String,Map<String,dynamic>>{};
+  Timer? releaseTimer;
+  bool checkingRelease=false;
   String? pairError;
   String? login,claimed,device;String status='Checking session';int counter=0,frames=0,drops=0;bool signedIn=false,withResponse=true,loading=true,disposed=false;
-  @override void initState(){super.initState();if(pairId!=null&&!RegExp(r'^[a-f0-9]{64}$').hasMatch(pairId!))pairId=null;unawaited(init());refresh=Timer.periodic(const Duration(milliseconds:100),(_){if(mounted&&claimed!=null)setState((){});});}
+  @override void initState(){super.initState();if(pairId!=null&&!RegExp(r'^[a-f0-9]{64}$').hasMatch(pairId!))pairId=null;unawaited(init());unawaited(checkReleases());releaseTimer=Timer.periodic(const Duration(seconds:20),(_)=>unawaited(checkReleases()));refresh=Timer.periodic(const Duration(milliseconds:100),(_){if(mounted&&claimed!=null)setState((){});});}
   Uri api(String path)=>Uri.base.resolve(path);
   Future<void> init()async{
     try{
@@ -134,36 +137,66 @@ class _ConsoleState extends State<Console>{
     Timer(const Duration(seconds:30),(){if(pending.remove(id)&&mounted)log('$id timed out; outcome unknown. Do not blindly retry writes.');});
   }
   void release(){if(claimed!=null)send({'type':'release','gateway':claimed});setState((){claimed=null;device=null;pending.clear();});}
-  @override void dispose(){disposed=true;retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
+  @override void dispose(){disposed=true;releaseTimer?.cancel();retry?.cancel();refresh?.cancel();subscription?.cancel();ws?.sink.close();email.dispose();password.dispose();recovery.dispose();service.dispose();characteristic.dispose();command.dispose();super.dispose();}
+  Future<void> checkReleases()async{
+    if(checkingRelease||!mounted)return;
+    checkingRelease=true;
+    try{
+      final response=await http.get(api('/download/status')).timeout(const Duration(seconds:15));
+      if(!mounted)return;
+      if(response.statusCode!=200){setState(()=>releases.clear());return;}
+      final m=jsonDecode(response.body) as Map<String,dynamic>;
+      final rev=m['revision'];
+      if(rev is! String||!RegExp(r'^[a-f0-9]{40}$').hasMatch(rev))throw FormatException('Invalid release version');
+      final data=m['installers'] as Map<String,dynamic>;
+      setState((){
+        releaseRevision=rev;
+        releases.clear();
+        for(final p in ['windows','macos','windows-signed']){
+          final entry=data[p];
+          if(entry is Map<String,dynamic>)releases[p]=entry;
+        }
+      });
+    }catch(_){if(mounted)setState(()=>releases.clear());}
+    finally{checkingRelease=false;}
+  }
+  String get releaseLabel=>releaseRevision?.substring(0,12)??'Checking release';
+  String releaseStatus(String platform){
+    final state=releases[platform]?['status'];
+    return state=='ready'?'Build $releaseLabel · ready':state=='building'?'Build $releaseLabel · not published yet':'Checking availability…';
+  }
   Future<void> downloadInstaller(String platform)async{
     if(installerBusy)return;
-    final path='/download/$platform';
-    setState((){installerBusy=true;installerNotice='Checking installer availability…';});
+    final rev=releaseRevision,asset=releases[platform];
+    if(rev==null||asset?['status']!='ready')return;
+    final path='/download/$platform/$rev';
+    setState((){installerBusy=true;installerNotice='Checking build ${rev.substring(0,12)}…';});
     try{
       final check=await http.head(api(path)).timeout(const Duration(seconds:15));
       if(!mounted)return;
-      if(check.statusCode!=200){
-        setState(()=>installerNotice=check.statusCode==404?'This installer is not published yet. Please try again after the release build.':'Download temporarily unavailable. Please try again.');
-        return;
+      if(check.statusCode!=200||check.headers['x-mudra-revision']!=rev){
+        setState(()=>installerNotice='This build is no longer available. Refreshing release status.');
+        unawaited(checkReleases());return;
       }
       final link=browser.document.createElement('a') as browser.HTMLAnchorElement;
       link.href=api(path).toString();
-      link.download=platform=='windows'?'MudraBridgeSetup.exe':'MudraBridge-macOS.dmg';
-      browser.document.body?.appendChild(link);
-      link.click();
-      link.remove();
-      setState(()=>installerNotice='Download requested. Check your browser downloads.');
+      link.download=asset!['filename'] as String;
+      browser.document.body?.appendChild(link);link.click();link.remove();
+      setState(()=>installerNotice='Downloading ${asset['filename']}');
     }catch(_){if(mounted)setState(()=>installerNotice='Could not start the download. Please try again.');}
     finally{if(mounted)setState(()=>installerBusy=false);}
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
     if(pairId==null)Wrap(spacing:12,runSpacing:8,children:[
-      FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('windows')),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge (demo)')),
-      FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('macos')),icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
+      FilledButton.icon(onPressed:installerBusy||releases['windows']?['status']!='ready'?null:()=>unawaited(downloadInstaller('windows')),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge (demo)')),
+      FilledButton.icon(onPressed:installerBusy||releases['macos']?['status']!='ready'?null:()=>unawaited(downloadInstaller('macos')),icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
     ]),
     if(pairId==null)const Padding(padding:EdgeInsets.only(top:8,bottom:16),child:Text('Install the bridge only on the computer near your Mudra.')),
-    if(pairId==null)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Windows demo: unsigned installer.')),
+    if(pairId==null)Text('Windows: ${releaseStatus('windows')} · unsigned demo'),
+    if(pairId==null)Text('macOS: ${releaseStatus('macos')}'),
+    if(pairId==null&&releases['windows-signed']?['status']=='ready')TextButton(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('windows-signed')),child:const Text('Download signed Windows installer')),
+    if(pairId==null)const SizedBox(height:8),
     if(pairId==null&&installerNotice!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:Text(installerNotice!)),
     if(loading)const Center(child:Padding(padding:EdgeInsets.all(24),child:CircularProgressIndicator())),
     if(!signedIn&&!loading)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -198,6 +231,7 @@ class _ConsoleState extends State<Console>{
       if(gateways.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('No computers connected yet. Install Mudra Bridge, open it and sign in to your account.')),
       for(final g in gateways)Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[Expanded(child:Text(g['name'],style:Theme.of(context).textTheme.titleMedium)),Icon(Icons.circle,size:12,color:g['online']==true?Colors.greenAccent:Colors.grey),const SizedBox(width:8),Text(g['online']==true?'Online':'Offline')]),
+        if(g['online']==true)Text(g['revision']==null?'Legacy bridge · install current build':g['revision']==releaseRevision?'Build $releaseLabel · matches website':'Build '+(g['revision'] as String).substring(0,12)+' · differs from website',style:Theme.of(context).textTheme.bodySmall),
         Wrap(spacing:8,children:[if(claimed==g['id'])OutlinedButton(onPressed:release,child:const Text('Release control'))else FilledButton(onPressed:g['online']==true&&claimed==null?()=>send({'type':'claim','gateway':g['id']}):null,child:Text(g['controlled']==true?'In use':'Connect remotely')),TextButton(onPressed:()async{final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Revoke gateway?'),content:const Text('This disconnects the gateway and invalidates its credential.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Revoke'))]));if(yes==true)await revoke(g['id']);},child:const Text('Revoke'))]),
         for(final d in g['devices'] as List)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.bluetooth_connected),title:Text(d['name']),subtitle:Text(d['writable']==true?'Read / write approved':'Read only'),selected:claimed==g['id']&&device==d['id'],onTap:claimed==g['id']?()=>setState(()=>device=d['id']):null),
       ]))),

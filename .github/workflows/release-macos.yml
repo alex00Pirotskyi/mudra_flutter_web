@@ -72,16 +72,12 @@ jobs:
         with:
           name: mudra-bridge-macos-signed
           path: dist
-      - name: Publish only verified notarized installer
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Publish versioned notarized installer
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          test -s dist/MudraBridge-macOS.dmg
-          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
-          if [ "$current" != "$GITHUB_SHA" ]; then echo "Main has changed; refusing stale release."; exit 1; fi
-          if ! gh release view macos-demo >/dev/null 2>&1; then
-            gh release create macos-demo --target "$GITHUB_SHA" --prerelease --title "Mudra Bridge for macOS" --notes "Developer ID signed and Apple-notarized universal macOS installer."
-          fi
-          gh release upload macos-demo dist/MudraBridge-macOS.dmg --clobber
-          gh release edit macos-demo --notes "Signed and notarized universal DMG from commit $GITHUB_SHA. Open the disk image and drag Mudra Bridge to Applications."
+        run: bash installer/publish_version.sh macos

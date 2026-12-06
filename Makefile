@@ -26,7 +26,7 @@ deploy-only:
 	node --env-file-if-exists=relay/.deploy.env scripts/deploy.mjs
 
 bridge-windows:
-	cd bridge && flutter create --platforms=windows --project-name mudra_bridge . && flutter pub get && flutter build windows --release
+	cd bridge && flutter create --platforms=windows --project-name mudra_bridge . && flutter pub get && flutter build windows --release --dart-define=BRIDGE_REVISION=$(shell git rev-parse HEAD)
 
 bridge-macos:
 	bash installer/build_macos.sh

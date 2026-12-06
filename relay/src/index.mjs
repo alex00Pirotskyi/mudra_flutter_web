@@ -79,7 +79,7 @@ export default {async fetch(req,env){
   try {
     if(req.method==='POST'&&['/auth/register','/auth/login','/auth/reset'].includes(u.pathname))return await authenticate(req,env,u);
     if(req.method==='POST'&&u.pathname.startsWith('/auth/pair/'))return await pairRequest(req,env,u);
-    if(u.pathname.startsWith('/download/'))return await installerDownload(req);
+    if(u.pathname.startsWith('/download/'))return await installerDownload(req,env.BRIDGE_REVISION);
     if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
@@ -241,7 +241,7 @@ export class AccountRelay extends DurableObject {
   close(s,code,reason){try{s.close(code,reason);}catch{}}
   async list(){
     const rows=await this.ctx.storage.list({prefix:'g:'});
-    return [...rows.values()].map(g=>{const socket=this.live('g:'+g.id),a=socket?.deserializeAttachment();return {id:g.id,name:g.name,online:!!socket,expires:g.expires,devices:a?.devices||[],controlled:!!a?.controller};});
+    return [...rows.values()].map(g=>{const socket=this.live('g:'+g.id),a=socket?.deserializeAttachment();return {id:g.id,name:g.name,online:!!socket,expires:g.expires,devices:a?.devices||[],revision:a?.revision||null,controlled:!!a?.controller};});
   }
   async broadcastList(){const msg={type:'gateways',gateways:await this.list()};for(const s of this.ctx.getWebSockets('browser'))this.send(s,msg);}
   release(g,a){
@@ -274,7 +274,7 @@ export class AccountRelay extends DurableObject {
       if(!this.send(g,{...m,requester:a.connection}))fail('Gateway unavailable');
       return;
     }
-    if(m.type==='state'&&validateState(m.devices)){a.devices=m.devices;ws.serializeAttachment(a);await this.broadcastList();return;}
+    if(m.type==='state'&&validateState(m.devices)){a.devices=m.devices;a.revision=typeof m.revision==='string'&&/^[a-f0-9]{40}$/.test(m.revision)?m.revision:null;ws.serializeAttachment(a);await this.broadcastList();return;}
     if(m.type==='pong')return;
     const b=a.controller?this.live('b:'+a.controller):null;
     if(m.type==='result'&&m.requester===a.controller&&ID.test(m.id||''))this.send(b,{...m,gateway:a.id});
