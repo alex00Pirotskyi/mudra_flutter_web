@@ -254,10 +254,10 @@ class _ConsoleState extends State<Console>{
     if(signedIn)...[
       if(pairId!=null)Card(child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text('Link this computer',style:Theme.of(context).textTheme.titleLarge),
-        if(pairInfo!=null)...[Text(pairInfo!['name'].toString()),Text('Code: '+pairInfo!['code'].toString()),const Text('Check that the code matches the one displayed in Mudra Bridge on your computer.'),],
+        if(pairInfo!=null)...[Text(pairInfo!['name'].toString()),Text('Code: '+pairInfo!['code'].toString()),const Text('Check that the code matches Mudra Bridge on your computer. Linking allows this account to discover, connect to and control nearby Mudra bands through that computer.'),],
         if(pairError!=null)Text(pairError!),
         if(pairBusy)const LinearProgressIndicator(),
-        Wrap(spacing:8,children:[FilledButton(onPressed:pairBusy||pairInfo==null?null:()=>unawaited(approvePair()),child:const Text('Link computer')),TextButton(onPressed:pairBusy?null:clearPair,child:const Text('Cancel'))]),
+        Wrap(spacing:8,children:[FilledButton(onPressed:pairBusy||pairInfo==null?null:()=>unawaited(approvePair()),child:const Text('Link & allow control')),TextButton(onPressed:pairBusy?null:clearPair,child:const Text('Cancel'))]),
       ]))),
       if(privateUi&&pairId==null)FilledButton(onPressed:()=>browser.window.location.replace('/lab/'),child:const Text('Open Mudra Link')),
       Text('Your computers',style:Theme.of(context).textTheme.titleLarge),
@@ -270,7 +270,7 @@ class _ConsoleState extends State<Console>{
           const Divider(),
           Row(children:[Expanded(child:Text('Available Mudra devices',style:Theme.of(context).textTheme.titleMedium)),
             IconButton(tooltip:'Refresh devices',onPressed:g['remoteDiscovery']==true&&deviceActions.isEmpty&&pending.isEmpty?()=>deviceAction('scan'):null,icon:const Icon(Icons.refresh))]),
-          if(g['remoteDiscovery']!=true)const Text('Enable Connect devices from Mudra Web once in the native bridge. Existing locally connected devices remain available.'),
+          if(g['remoteDiscovery']!=true)const Text('Open Mudra Bridge and enable your linked computer.'),
           if(g['scanning']==true)const LinearProgressIndicator(),
           if(connectionNotice!=null)Text(connectionNotice!),
           if(g['discoveryError']!=null)Text(g['discoveryError'].toString()),

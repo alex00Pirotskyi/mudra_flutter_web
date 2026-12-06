@@ -5,12 +5,13 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'ble_transport.dart';
+import 'bridge_screen.dart';
 import 'discovery.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const bridgeRevision=String.fromEnvironment('BRIDGE_REVISION',defaultValue:'local');
 String get buildLabel=>bridgeRevision.length==40?bridgeRevision.substring(0,12):'local';
-void main() => runApp(const MaterialApp(title:'Mudra Bridge',debugShowCheckedModeBanner: false, home: Gateway()));
+void main() => runApp(MaterialApp(title:'Mudra Bridge',debugShowCheckedModeBanner:false,theme:ThemeData(useMaterial3:true,colorSchemeSeed:const Color(0xff315a82)),home:const Gateway()));
 String hex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2,'0')).join();
 Uint8List unhex(String s) => Uint8List.fromList([for(int i=0;i<s.length;i+=2) int.parse(s.substring(i,i+2),radix:16)]);
 
@@ -28,11 +29,11 @@ class _GatewayState extends State<Gateway> {
   late final BridgeBle ble;
   final frames=<Map<String,dynamic>>[];
   WebSocket? socket;
-  Timer? retry, batch, discoveryTimer;
+  Timer? retry, batch;
   Future<void>? scanTask;
   Completer<void>? cancelScan;
   String? discoveryError,connectingId,controller;
-  bool remoteDiscovery=false,permissionBusy=false;
+  bool remoteDiscovery=false,permissionBusy=false,loading=true,finishingLink=false,authenticated=false;
   int controlGeneration=0;
   bool active=false, dialing=false, busy=false, scanning=false, paired=false, linking=false;
   String? pairingCode, linkedEmail;
@@ -50,16 +51,13 @@ class _GatewayState extends State<Gateway> {
     },onDisconnected:(id){
       if(!mounted)return;
       approved.remove(id);writable.remove(id);state();
-      if(active)unawaited(scan());
+      // Discovery is requested by the browser, not the native UI.
     },onValue:(id,service,ch,data,timestamp){
-      if(!active||socket==null||!approved.containsKey(id))return;
+      if(!active||!authenticated||controller==null||!approved.containsKey(id))return;
       if(data.length>512||frames.length>=2048){dropped++;return;}
       frames.add({'device':id,'service':service,'characteristic':ch,'hex':hex(data),'timestamp':timestamp,'receivedUs':DateTime.now().microsecondsSinceEpoch,'sequence':++notificationSeq});
     });
     ble.initialize();
-    discoveryTimer=Timer.periodic(const Duration(seconds:5),(_){
-      if(active&&approved.isEmpty&&!busy)unawaited(scan());
-    });
     batch=Timer.periodic(const Duration(milliseconds:20),(_)=>flush());
     unawaited(load());
   }
@@ -70,9 +68,11 @@ class _GatewayState extends State<Gateway> {
       if(!mounted)return;
       if(e==relayOrigin&&t!=null&&RegExp(r'^[a-f0-9]{64}\.[a-zA-Z0-9_-]+\.[a-f0-9]{64}$').hasMatch(t)){
         setState((){token.text=t;paired=true;linkedEmail=email;remoteDiscovery=remote=='true';});
-        await start();
+        if(remoteDiscovery)unawaited(start());
+        else setState(()=>status='Linked · permission required');
       }
     }catch(_){if(mounted)setState(()=>status='Secure storage unavailable');}
+    finally{if(mounted)setState(()=>loading=false);}
   }
   Future<Map<String,dynamic>> postPair(String action,Map<String,dynamic> data) async {
     final client=HttpClient()..connectionTimeout=const Duration(seconds:10);
@@ -88,7 +88,7 @@ class _GatewayState extends State<Gateway> {
     }finally{client.close(force:true);}
   }
   Future<void> linkAccount() async {
-    if(linking||active)return;
+    if(loading||linking||active||paired||permissionBusy)return;
     final epoch=++linkGeneration;
     setState((){linking=true;status='Opening account sign-in';});
     try{
@@ -106,21 +106,24 @@ class _GatewayState extends State<Gateway> {
         if(!mounted||epoch!=linkGeneration)return;
         if(result['status']!='approved')continue;
         final credential=result['token'] as String;
+        setState(()=>finishingLink=true);
+        // Explicit local and browser link approval grants remote BLE control.
+        // Persist the credential last; a partial save cannot enable a link.
         await storage.write(key:'relay',value:relayOrigin);
-        await storage.write(key:'token',value:credential);
         await storage.write(key:'email',value:result['login'] as String);
-        await storage.delete(key:'remoteDiscovery');
+        await storage.write(key:'remoteDiscovery',value:'true');
+        await storage.write(key:'token',value:credential);
         if(!mounted||epoch!=linkGeneration)return;
-        setState((){token.text=credential;paired=true;linkedEmail=result['login'];remoteDiscovery=false;pairingCode=null;});
-        await start();
+        setState((){token.text=credential;paired=true;linkedEmail=result['login'];remoteDiscovery=true;pairingCode=null;});
+        unawaited(start());
         return;
       }
       if(mounted&&epoch==linkGeneration)setState(()=>status='Link expired. Try again.');
     }catch(e){if(mounted&&epoch==linkGeneration)setState(()=>status='Link failed. Try again.');}
-    finally{if(mounted&&epoch==linkGeneration)setState((){linking=false;pairingCode=null;});}
+    finally{if(mounted&&epoch==linkGeneration)setState((){linking=false;finishingLink=false;pairingCode=null;});}
   }
-  void cancelLink(){linkGeneration++;setState((){linking=false;pairingCode=null;status='Not linked';});}
-  Future<void> openWeb() async {await launchUrl(Uri.parse(relayOrigin),mode:LaunchMode.externalApplication);}
+  void cancelLink(){if(finishingLink)return;linkGeneration++;setState((){linking=false;pairingCode=null;status='Not linked';});}
+  Future<void> openWeb() async {try{if(!await launchUrl(Uri.parse(relayOrigin),mode:LaunchMode.externalApplication))throw StateError('Browser unavailable');}catch(_){if(mounted)setState(()=>status='Could not open browser. Try again.');}}
   void send(Map<String,dynamic> message){try{socket?.add(jsonEncode(message));}catch(_){}}
   void state(){
     send({'type':'state','revision':bridgeRevision,'remoteDiscovery':remoteDiscovery,
@@ -130,23 +133,21 @@ class _GatewayState extends State<Gateway> {
       'devices':[for(final d in approved.values){'id':d.id,'name':d.name.substring(0,d.name.length.clamp(0,150).toInt()),'writable':writable.contains(d.id)}]});
     if(mounted)setState((){});
   }
-  Future<void> setRemoteDiscovery(bool enabled)async{
+  Future<void> enableAndOpen()async{
     if(!mounted||!paired||permissionBusy)return;
-    final epoch=linkGeneration;
     setState(()=>permissionBusy=true);
     try{
-      if(!enabled){remoteDiscovery=false;state();await stopDiscovery();}
-      await storage.write(key:'remoteDiscovery',value:enabled?'true':'false');
-      if(!mounted||epoch!=linkGeneration)return;
-      remoteDiscovery=enabled;state();
-      if(enabled&&active&&approved.isEmpty)unawaited(scan());
-    }catch(_){if(mounted)setState(()=>discoveryError='Could not save permission.');}
+      await storage.write(key:'remoteDiscovery',value:'true');
+      if(!mounted)return;
+      setState(()=>remoteDiscovery=true);
+      state();unawaited(start());await openWeb();
+    }catch(_){if(mounted)setState(()=>status='Could not enable bridge. Try again.');}
     finally{if(mounted)setState(()=>permissionBusy=false);}
   }
   bool ownsRequest(Map<String,dynamic> m,int epoch,int lease)=>mounted&&active&&socket!=null&&epoch==generation&&lease==controlGeneration&&controller!=null&&m['requester']==controller;
 
   void flush(){
-    if(socket==null||outstanding!=null||frames.isEmpty)return;
+    if(socket==null||controller==null||outstanding!=null||frames.isEmpty)return;
     final count=frames.length.clamp(0,64).toInt(),chunk=frames.sublist(0,count);
     frames.removeRange(0,count);outstanding=++seq;
     send({'type':'batch','seq':seq,'dropped':dropped,'frames':chunk});
@@ -157,7 +158,7 @@ class _GatewayState extends State<Gateway> {
     return u.replace(scheme:'wss',path:'/ws/bridge');
   }
   Future<void> start() async {
-    if(active||!paired||!mounted)return;
+    if(active||!paired||!remoteDiscovery||!mounted)return;
     setState((){active=true;status='Connecting';});
     await dial();
   }
@@ -165,26 +166,62 @@ class _GatewayState extends State<Gateway> {
     if(!active||dialing||socket!=null)return;dialing=true;final epoch=generation;
     try{
       final s=await WebSocket.connect(relayUri().toString(),headers:{'Authorization':'Bearer ${token.text.trim()}'}).timeout(const Duration(seconds:10));
-      if(!active||epoch!=generation){await s.close();return;}
-      socket=s;controller=null;controlGeneration++;s.pingInterval=const Duration(seconds:20);outstanding=null;frames.clear();
+      if(!mounted||!active||epoch!=generation){await s.close();return;}
+      socket=s;authenticated=false;controller=null;controlGeneration++;s.pingInterval=const Duration(seconds:20);outstanding=null;frames.clear();
       setState(()=>status='Authenticating');
       s.listen((raw){if(socket==s)handle(raw);},onDone:()=>lost(s),onError:(_)=>lost(s),cancelOnError:true);
     }catch(_){if(active&&mounted){setState(()=>status='Relay unavailable; retrying');schedule();}}
     finally{dialing=false;}
   }
   void schedule(){retry?.cancel();if(active)retry=Timer(const Duration(seconds:4),()=>unawaited(dial()));}
-  void lost(WebSocket s){if(socket!=s)return;socket=null;controller=null;controlGeneration++;generation++;pending=0;dropped+=frames.length;frames.clear();outstanding=null;
-    if(mounted)setState(()=>status='Relay disconnected');schedule();}
-  Future<void> stop() async {active=false;controller=null;controlGeneration++;generation++;retry?.cancel();await stopDiscovery();final s=socket;socket=null;await s?.close();frames.clear();outstanding=null;pending=0;
+  void lost(WebSocket s){if(socket!=s)return;socket=null;authenticated=false;controller=null;controlGeneration++;generation++;pending=0;dropped+=frames.length;frames.clear();outstanding=null;releaseDevices();
+    if(!mounted)return;
+    if(s.closeCode==4003){unawaited(forget());return;}
+    setState(()=>status='Reconnecting…');schedule();}
+  Future<void> stop() async {active=false;authenticated=false;controller=null;controlGeneration++;generation++;retry?.cancel();await stopDiscovery();final s=socket;socket=null;await s?.close();frames.clear();outstanding=null;pending=0;
     if(mounted)setState(()=>status='Remote access disabled');}
-  Future<void> forget() async {linkGeneration++;remoteDiscovery=false;await stop();await tail;final ids=approved.keys.toList();approved.clear();writable.clear();for(final id in ids){try{await ble.disconnect(id);}catch(_){}}await storage.delete(key:'token');await storage.delete(key:'email');await storage.delete(key:'remoteDiscovery');if(mounted)setState((){token.clear();paired=false;remoteDiscovery=false;linkedEmail=null;linking=false;pairingCode=null;status='Not linked';});}
+  // Release device ownership synchronously and serialize native disconnection
+  // behind any operation already in flight. Never carry old subscriptions to
+  // a new browser controller or account.
+  void releaseDevices(){
+    final ids=approved.keys.toList();approved.clear();writable.clear();
+    dropped+=frames.length;frames.clear();
+    tail=tail.then((_)async{
+      for(final id in ids){try{await ble.disconnect(id);}catch(_){}}
+    });
+    state();
+  }
+  Future<void> forget() async {
+    if(permissionBusy||!mounted)return;
+    setState(()=>permissionBusy=true);
+    linkGeneration++;remoteDiscovery=false;
+    try{
+      // Revoke local access before any async operation.
+      await stop();releaseDevices();await tail;
+      await storage.delete(key:'token');
+      await storage.delete(key:'email');
+      await storage.delete(key:'remoteDiscovery');
+      if(mounted)setState((){token.clear();paired=false;linkedEmail=null;linking=false;pairingCode=null;status='Not linked';});
+    }catch(_){if(mounted)setState(()=>status='Bridge stopped. Could not clear saved link; try unlink again.');}
+    finally{if(mounted)setState(()=>permissionBusy=false);}
+  }
+  Future<void> confirmUnlink()async{
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+      title:const Text('Unlink this computer?'),
+      content:const Text('Remote control stops immediately. To revoke the saved gateway credential on the server, remove this computer from your Mudra Web account.'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),
+        FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Unlink'))],
+    ));
+    if(yes==true&&mounted)await forget();
+  }
   void handle(dynamic raw){
     if(raw is! String||raw.length>16384)return;
     dynamic m;try{m=jsonDecode(raw);}catch(_){return;}if(m is! Map<String,dynamic>)return;
-    if(m['type']=='hello'){if(m['version']!=1){unawaited(stop());return;}setState(()=>status='Online');state();if(approved.isEmpty)unawaited(scan());return;}
+    if(m['type']=='hello'){if(m['version']!=1){unawaited(stop());return;}setState((){authenticated=true;status='Online';});state();return;}
     if(m['type']=='controller'){
-      final owner=m['requester'];controller=owner is String&&owner.isNotEmpty?owner:null;
-      controlGeneration++;dropped+=frames.length;frames.clear();return;
+      final owner=m['requester'];final next=owner is String&&owner.isNotEmpty?owner:null;
+      if(next!=controller){final hadController=controller!=null;controller=next;controlGeneration++;dropped+=frames.length;frames.clear();if(hadController)releaseDevices();}
+      return;
     }
     if(m['type']=='ack'&&m['seq']==outstanding){outstanding=null;return;}
     if(m['type']!='command'||controller==null||m['requester']!=controller)return;
@@ -219,7 +256,7 @@ class _GatewayState extends State<Gateway> {
       final id=m['device'] as String;
       await stopDiscovery();
       if(!ownsRequest(m,epoch,lease))return;
-      if(!approved.containsKey(id))throw StateError('Device not locally approved');
+      if(!remoteDiscovery||!approved.containsKey(id))throw StateError('Device not locally approved');
       if(op=='write'&&!writable.contains(id))throw StateError('Writes not locally approved');
       if(op=='discover'){
         final services=await ble.discover(id);
@@ -241,7 +278,7 @@ class _GatewayState extends State<Gateway> {
     }catch(e){if(ownsRequest(m,epoch,lease))result(m,error:e.toString().substring(0,e.toString().length.clamp(0,300).toInt()));}
   }
   Future<void> scan({bool remote=false}) async {
-    if(!mounted||!active||scanTask!=null||busy||(!remote&&pending>0))return;
+    if(!mounted||!active||!remoteDiscovery||controller==null||scanTask!=null||busy||(!remote&&pending>0))return;
     final cancellation=Completer<void>();
     cancelScan=cancellation;
     setState((){scanning=true;discoveryError=null;discovery.begin();});
@@ -290,69 +327,20 @@ class _GatewayState extends State<Gateway> {
       rethrow;
     }finally{if(mounted){busy=false;connectingId=null;state();}}
   }
-  Future<void> connect(MudraDevice d) async {
-    if(!active||busy||pending>0)return;
-    final epoch=generation;
-    tail=tail.then((_)async{
-      try{await connectNow(d,()=>mounted&&active&&epoch==generation);}
-      catch(e){if(mounted){discoveryError=e.toString();state();}}
-    });
-    await tail;
-  }
   Future<void> disconnectNow(String id) async {
     approved.remove(id);writable.remove(id);state();
     await ble.disconnect(id);
   }
-  Future<void> disconnect(String id) async {
-    approved.remove(id);writable.remove(id);state();
-    tail=tail.then((_)async{try{await ble.disconnect(id);}catch(e){if(mounted){discoveryError=e.toString();state();}}});
-    await tail;
-    if(active&&mounted)unawaited(scan());
-  }
   @override void dispose(){
-    active=false;linkGeneration++;generation++;discoveryTimer?.cancel();retry?.cancel();batch?.cancel();socket?.close();
-    unawaited(stopDiscovery().whenComplete(()=>ble.dispose()));
+    active=false;authenticated=false;controller=null;linkGeneration++;generation++;retry?.cancel();batch?.cancel();socket?.close();
+    unawaited(stopDiscovery().then((_)=>tail).whenComplete(()=>ble.dispose()));
     token.dispose();super.dispose();
   }
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text('Mudra Bridge · $buildLabel')),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:560),child:ListView(padding:const EdgeInsets.all(24),children:[
-    Text(status,style:Theme.of(context).textTheme.headlineSmall),
-    Text('Build $buildLabel',style:Theme.of(context).textTheme.bodySmall),
-    if(linkedEmail!=null)Text(linkedEmail!),
-    if(!paired)...[
-      const Text('Sign in once to link this computer to your Mudra account.'),
-      if(pairingCode!=null)SelectableText('Confirm code: $pairingCode',style:Theme.of(context).textTheme.headlineSmall),
-      FilledButton(onPressed:linking?null:()=>unawaited(linkAccount()),child:Text(linking?'Waiting for browser…':'Sign in with browser')),
-      if(linking)TextButton(onPressed:cancelLink,child:const Text('Cancel')),
-    ]else...[
-      FilledButton(onPressed:()=>unawaited(openWeb()),child:const Text('Open Mudra Web')),
-      SwitchListTile(title:const Text('Connect devices from Mudra Web'),subtitle:const Text('Allow your linked account to discover, connect, disconnect and control nearby Mudra bands. Enable once on this computer.'),value:remoteDiscovery,onChanged:permissionBusy?null:(v)=>unawaited(setRemoteDiscovery(v))),
-      Wrap(spacing:8,children:[if(!active)OutlinedButton(onPressed:()=>unawaited(start()),child:const Text('Start bridge')),if(active)OutlinedButton(onPressed:()=>unawaited(stop()),child:const Text('Stop bridge')),TextButton(onPressed:permissionBusy?null:()=>unawaited(forget()),child:const Text('Unlink computer'))]),
-    ],
-    const Divider(),
-    if(paired)...[
-      Text('${approved.length} Mudra device(s) connected',style:Theme.of(context).textTheme.titleMedium),
-      if(remoteDiscovery)const Text('Manage devices and run tests in Mudra Web.'),
-      ExpansionTile(title:const Text('Local Bluetooth diagnostics'),children:[
-      for(final d in approved.values)Card(child:Column(children:[
-        ListTile(leading:const Icon(Icons.bluetooth_connected),title:Text(d.name),subtitle:const Text('Connected · available remotely'),trailing:IconButton(tooltip:'Disconnect',icon:const Icon(Icons.close),onPressed:()=>unawaited(disconnect(d.id)))),
-        SwitchListTile(title:const Text('Allow remote GATT writes'),value:writable.contains(d.id),onChanged:(v){if(v){writable.add(d.id);}else{writable.remove(d.id);}state();}),
-      ])),
-      const SizedBox(height:16),
-      Row(children:[Expanded(child:Text('Available Mudra devices',style:Theme.of(context).textTheme.titleMedium)),IconButton(tooltip:'Refresh devices',onPressed:!active||scanning||busy?null:()=>unawaited(scan()),icon:const Icon(Icons.refresh))]),
-      if(scanning)const LinearProgressIndicator(),
-      if(discoveryError!=null)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:Text(discoveryError!)),
-      if(active&&discovery.devices.where((d)=>!approved.containsKey(d.id)).isEmpty&&!scanning)
-        const Padding(padding:EdgeInsets.all(12),child:Text('No nearby Mudra devices found. Make sure the band is powered on.')),
-      for(final d in discovery.devices.where((d)=>!approved.containsKey(d.id)))Card(child:ListTile(
-        leading:const Icon(Icons.bluetooth),title:Text(d.name),
-        subtitle:Text([if(d.system)'System device',if(d.rssi!=null)'${d.rssi} dBm',d.id].join(' · ')),
-        trailing:connectingId==d.id?const SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)):
-          FilledButton(onPressed:!active||busy?null:()=>unawaited(connect(d)),child:const Text('Connect')),
-      )),
-      const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Connecting a band makes it available to your signed-in remote account, including GATT writes. You can disable writes or disconnect anytime.')),
-      ]),
-    ],
-    const Divider(),Text('Dropped live notifications: $dropped · queued: ${frames.length}'),
-  ]))));
+  @override Widget build(BuildContext context)=>BridgeScreen(
+    buildLabel:buildLabel,status:loading?'Loading saved link…':status,
+    linked:paired,enabled:remoteDiscovery,online:authenticated,loading:loading,
+    linking:linking,working:permissionBusy,email:linkedEmail,pairingCode:pairingCode,
+    onPrimary:()=>unawaited(!paired?linkAccount():!remoteDiscovery?enableAndOpen():openWeb()),
+    onCancel:finishingLink?null:cancelLink,onUnlink:()=>unawaited(confirmUnlink()),
+  );
 }
-

@@ -19,7 +19,7 @@ try {
     }
     & flutter pub get
     if ($LASTEXITCODE -ne 0) { throw 'Flutter dependency setup failed.' }
-    & flutter test test/discovery_test.dart
+    & flutter test
     if ($LASTEXITCODE -ne 0) { throw 'Device discovery tests failed.' }
     & flutter build windows --release "--dart-define=BRIDGE_REVISION=$Revision"
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows build failed.' }

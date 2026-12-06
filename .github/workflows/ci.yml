@@ -48,7 +48,7 @@ jobs:
         working-directory: bridge
       - run: flutter pub get
         working-directory: bridge
-      - run: flutter test test/discovery_test.dart
+      - run: flutter test
         working-directory: bridge
       - run: flutter build windows --release --dart-define=BRIDGE_REVISION=$env:GITHUB_SHA
         working-directory: bridge
@@ -81,7 +81,7 @@ jobs:
         run: bash installer/build_macos.sh
       - name: Test device discovery
         working-directory: bridge
-        run: flutter test test/discovery_test.dart
+        run: flutter test
       - name: Archive development app (not a public installer)
         run: |
           mkdir -p dist
