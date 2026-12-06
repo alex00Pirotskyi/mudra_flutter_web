@@ -41,7 +41,7 @@ export async function handlePrivateUi(req,env,{session,permit,verifySession}){
   if(!path)return new Response('Invalid path',{status:400,headers});
   if(!enabled(env))return new Response('Private workspace not deployed',{status:404,headers});
   if(!session||!await verifySession(session)){
-    if(path==='/lab'||path==='/lab/'||path==='/auth/private-ui')return redirect('/?account=1');
+    if(path==='/lab'||path==='/lab/'||path==='/auth/private-ui')return redirect('/');
     return new Response('Unauthorized',{status:401,headers});
   }
   const key=env.PRIVATE_UI_ACCESS_SHA256;

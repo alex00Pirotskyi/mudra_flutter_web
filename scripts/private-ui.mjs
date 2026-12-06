@@ -32,15 +32,25 @@ export function stagePrivateUi(root){
     run('git',['clone','--single-branch','--branch','feature/remote-web',repo,checkout],root);
   }
   if(run('git',['remote','get-url','origin'],checkout,true)!==repo)throw Error('Unexpected private UI checkout origin');
-  if(run('git',['status','--porcelain','--untracked-files=no'],checkout,true))throw Error('Private deployment checkout has tracked modifications; do not edit the generated checkout.');
+  // Flutter pub get may update the lock file in this generated checkout.
+  // Restore only that known generated file; never discard edited application source.
+  const changes=run('git',['status','--porcelain','--untracked-files=no'],checkout,true);
+  if(changes){
+    if(!/^M\s+pubspec\.lock$/.test(changes))throw Error('Private deployment checkout has tracked source modifications; do not edit the generated checkout.');
+    run('git',['restore','--worktree','pubspec.lock'],checkout);
+  }
   if(!existsSync(join(checkout,'lib','main_remote.dart'))||run('git',['rev-parse','HEAD'],checkout,true)!==revision){
     run('git',['fetch','origin','feature/remote-web'],checkout);
     run('git',['checkout','--detach',revision],checkout);
   }
   if(run('git',['rev-parse','HEAD'],checkout,true)!==revision)throw Error('Unexpected private UI revision');
   console.log('Building original MudraFlutter UI at '+revision.slice(0,12));
-  run('flutter',['pub','get'],checkout);
-  run('flutter',['build','web','--release','--target','lib/main_remote.dart','--base-href','/lab/','--pwa-strategy=none','--dart-define=APP_FLAVOR=release','--dart-define=ENABLE_DEVICE_EMULATOR=false'],checkout);
+  try{
+    run('flutter',['pub','get'],checkout);
+    run('flutter',['build','web','--release','--target','lib/main_remote.dart','--base-href','/lab/','--pwa-strategy=none','--dart-define=APP_FLAVOR=release','--dart-define=ENABLE_DEVICE_EMULATOR=false'],checkout);
+  }finally{
+    run('git',['restore','--worktree','pubspec.lock'],checkout);
+  }
   const built=join(checkout,'build','web');
   if(!existsSync(join(built,'index.html')))throw Error('Private app build missing');
   cpSync(built,output,{recursive:true});

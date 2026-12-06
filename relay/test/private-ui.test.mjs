@@ -37,3 +37,8 @@ test('private activation is same-origin and requires correct code',async()=>{
   assert.equal((await handlePrivateUi(request(path,{...init,body:'code=bad'}),env,context(null))).status,403);
   assert.equal((await handlePrivateUi(request(path,{...init,headers:{...init.headers,Origin:'https://other.example'}}),env,context(null))).status,403);
 });
+
+test('expired account on private entry returns to login, not a public asset',async()=>{
+  const r=await handlePrivateUi(request('/lab/'),env,context(null,false));
+  assert.equal(r.status,303);assert.equal(r.headers.get('Location'),'/');
+});
