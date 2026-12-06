@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { MAX_COMMAND, MAX_FRAME, ID, parseCredential, validateCommand, validateState } from './protocol.mjs';
-import { accessConfig, verifyAccessToken } from './access-auth.mjs';
+import { firebaseConfig, verifyFirebaseToken } from './firebase-auth.mjs';
 
 const SESSION = '__Host-mudra_session';
-const SESSION_MS = 12 * 60 * 60 * 1000;
+const SESSION_MS = 60 * 60 * 1000;
 const GATEWAY_MS = 90 * 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 const hex = bytes => [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -12,26 +12,37 @@ const digest = async s => hex(await crypto.subtle.digest('SHA-256', encoder.enco
 const json = (v, status = 200) => Response.json(v, {status, headers: {'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff'}});
 const cookie = (name, val, age) => name+'='+val+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age;
 const readCookie = (req, key) => (req.headers.get('Cookie') || '').split(';').map(v=>v.trim()).find(v=>v.startsWith(key+'='))?.slice(key.length+1);
-const redirect = (url, cookies=[]) => { const h=new Headers({Location:url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}); for(const c of cookies)h.append('Set-Cookie',c); return new Response(null,{status:302,headers:h}); };
 const object = (env,uid) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(uid));
 function safeEqual(a,b){ if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let v=0;for(let i=0;i<a.length;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0;}
 async function login(req,env,url){
-  let config;try{config=accessConfig(env.ACCESS_TEAM_DOMAIN,env.ACCESS_AUD);}catch{return json({error:'Administrator must configure email sign-in'},503);}
-  // Only this path is protected by the hostname/path-specific Access policy.
-  // A caller-supplied identity header is never sufficient: validate the signed JWT.
-  let user;try{user=await verifyAccessToken(req.headers.get('Cf-Access-Jwt-Assertion'),config);}catch{return json({error:'Email sign-in required. Check the Cloudflare Access policy for /auth/login.'},403);}
-  const uid=await digest(config.issuer+'\n'+user.subject);
+  if(req.headers.get('Origin')!==url.origin)return json({error:'Origin rejected'},403);
+  let config;try{config=firebaseConfig(env.FIREBASE_WEB_CONFIG);}catch{return json({error:'Administrator must configure Firebase Authentication'},503);}
+  let user;try{user=await verifyFirebaseToken((req.headers.get('Authorization')||'').replace(/^Bearer /,''),config);}catch{return json({error:'Verified email sign-in required'},401);}
+  const uid=await digest(config.projectId+'\n'+user.subject);
+  const previous=parseCredential(readCookie(req,SESSION));
+  const current=previous?.uid===uid?previous:null;
   const sid=crypto.randomUUID(),secret=random(),expires=Math.min(Date.now()+SESSION_MS,user.expires);
   const age=Math.floor((expires-Date.now())/1000);
-  if(age<=0)return json({error:'Sign-in expired'},403);
-  const result=await object(env,uid).fetch('https://internal/session',{method:'POST',body:JSON.stringify({id:sid,hash:await digest(secret),expires,login:user.email})});
-  if(!result.ok)return json({error:'Session setup failed'},503);
-  return redirect(url.origin+'/',[cookie(SESSION,uid+'.'+sid+'.'+secret,age)]);
+  if(age<=0)return json({error:'Sign-in expired'},401);
+  const result=await object(env,uid).fetch('https://internal/session',{method:'POST',body:JSON.stringify({
+    id:sid,hash:await digest(secret),expires,login:user.email,
+    renew:current?{id:current.id,hash:await digest(current.secret)}:null
+  })});
+  if(!result.ok)return json({error:'Session setup failed'},result.status);
+  const saved=await result.json();
+  const value=saved.reused&&current?uid+'.'+current.id+'.'+current.secret:uid+'.'+sid+'.'+secret;
+  const response=json({login:user.email,expires});
+  response.headers.append('Set-Cookie',cookie(SESSION,value,age));
+  return response;
 }
 export default {async fetch(req,env){
   const u=new URL(req.url);
   try {
-    if(req.method==='GET'&&u.pathname==='/auth/login')return await login(req,env,u);
+    if(req.method==='GET'&&u.pathname==='/auth/config'){
+      try{return json(firebaseConfig(env.FIREBASE_WEB_CONFIG));}catch{return json({error:'Administrator must configure Firebase Authentication'},503);}
+    }
+    if(req.method==='POST'&&u.pathname==='/auth/session')return await login(req,env,u);
+    if(u.pathname.startsWith('/auth/'))return json({error:'Unknown authentication endpoint'},404);
     if(!u.pathname.startsWith('/api/')&&!u.pathname.startsWith('/ws/'))return env.ASSETS.fetch(req);
     const gateway=u.pathname==='/ws/bridge';
     if(gateway && req.headers.get('Origin'))return json({error:'Native gateway only'},403);
@@ -39,7 +50,7 @@ export default {async fetch(req,env){
     const token=gateway?(req.headers.get('Authorization')||'').replace(/^Bearer /,''):readCookie(req,SESSION);
     const cred=parseCredential(token);
     if(!cred)return json({error:'Sign in or pair gateway'},401);
-    try{accessConfig(env.ACCESS_TEAM_DOMAIN,env.ACCESS_AUD);}catch{return json({error:'Administrator must configure email sign-in'},503);}
+    try{firebaseConfig(env.FIREBASE_WEB_CONFIG);}catch{return json({error:'Administrator must configure Firebase Authentication'},503);}
     const h=new Headers();h.set('x-role',gateway?'gateway':'browser');h.set('x-id',cred.id);h.set('x-hash',await digest(cred.secret));h.set('x-account',cred.uid);
     if(req.headers.get('Upgrade')?.toLowerCase()==='websocket')h.set('Upgrade','websocket');
     const body=req.method==='GET'||req.method==='HEAD'?undefined:await req.text();
@@ -54,9 +65,22 @@ export class AccountRelay extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.ctx=ctx;}
   async fetch(req){
     const path=new URL(req.url).pathname, store=this.ctx.storage;
-    // This endpoint is reachable only by the trusted Worker after validated Access login.
+    // This endpoint is reachable only by the trusted Worker after verified Firebase login.
     if(path==='/session'&&req.method==='POST'){
       const s=await req.json();
+      // Renew the same authenticated session so an active remote controller
+      // keeps its websocket across Firebase ID token refreshes.
+      if(s.renew&&ID.test(s.renew.id)){
+        const k='s:'+s.renew.id,old=await store.get(k);
+        if(old&&old.expires>Date.now()&&safeEqual(old.hash,s.renew.hash)){
+          await store.put(k,{...old,expires:s.expires,login:s.login});
+          for(const socket of this.ctx.getWebSockets('browser')){
+            const a=socket.deserializeAttachment();
+            if(a?.id===s.renew.id){a.expires=s.expires;socket.serializeAttachment(a);}
+          }
+          return json({ok:true,reused:true});
+        }
+      }
       // Bound persistent session registry and prune expired sessions.
       const sessions=await store.list({prefix:'s:'});
       for(const [k,v] of sessions)if(v.expires<Date.now())await store.delete(k);

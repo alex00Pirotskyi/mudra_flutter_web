@@ -5,16 +5,18 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const relay = join(root, 'relay');
-const required = ['MUDRA_ACCESS_TEAM_DOMAIN', 'MUDRA_ACCESS_AUD'];
+const required = ['MUDRA_FIREBASE_CONFIG'];
 const missing = required.filter(key => !process.env[key]?.trim());
 if (missing.length) {
   console.error('Missing configuration: ' + missing.join(', ') + '. See relay/.deploy.env.example.');
   process.exit(1);
 }
-const team = process.env.MUDRA_ACCESS_TEAM_DOMAIN.trim().replace(/\/$/, '');
-const aud = process.env.MUDRA_ACCESS_AUD.trim();
-if (!/^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/i.test(team) || !/^[a-f0-9]{64}$/i.test(aud)) {
-  console.error('Expected https://YOUR-TEAM.cloudflareaccess.com and a 64-character Access AUD tag.');
+let config;
+try{
+  const {firebaseConfig}=await import('../relay/src/firebase-auth.mjs');
+  config=firebaseConfig(process.env.MUDRA_FIREBASE_CONFIG);
+}catch{
+  console.error('MUDRA_FIREBASE_CONFIG must be the Firebase web app config as JSON, not a service account.');
   process.exit(1);
 }
 if (!existsSync(join(root, 'web', 'build', 'web', 'index.html'))) {
@@ -26,8 +28,7 @@ if (!existsSync(join(relay, 'node_modules', 'wrangler', 'package.json'))) {
   process.exit(1);
 }
 const values = {
-  ACCESS_TEAM_DOMAIN: team,
-  ACCESS_AUD: aud,
+  FIREBASE_WEB_CONFIG: JSON.stringify(config),
 };
 const childEnv = { ...process.env };
 for (const key of required) delete childEnv[key];
