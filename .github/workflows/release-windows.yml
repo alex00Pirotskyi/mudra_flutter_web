@@ -24,6 +24,8 @@ jobs:
         working-directory: bridge
       - run: flutter pub get
         working-directory: bridge
+      - run: flutter test test/discovery_test.dart
+        working-directory: bridge
       - run: flutter build windows --release
         working-directory: bridge
       - name: Sign application, installer and uninstaller; verify and test

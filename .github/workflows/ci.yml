@@ -45,6 +45,8 @@ jobs:
         working-directory: bridge
       - run: flutter pub get
         working-directory: bridge
+      - run: flutter test test/discovery_test.dart
+        working-directory: bridge
       - run: flutter build windows --release
         working-directory: bridge
       - name: Build Windows setup
@@ -74,6 +76,9 @@ jobs:
           cache: true
       - name: Build and verify universal macOS app
         run: bash installer/build_macos.sh
+      - name: Test device discovery
+        working-directory: bridge
+        run: flutter test test/discovery_test.dart
       - name: Archive development app (not a public installer)
         run: |
           mkdir -p dist
