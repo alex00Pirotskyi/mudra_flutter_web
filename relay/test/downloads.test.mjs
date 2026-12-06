@@ -5,7 +5,7 @@ import {installerDownload} from '../src/downloads.mjs';
 const req=(path,method='GET')=>new Request('https://mudra.example'+path,{method});
 test('available Windows installer streams as same-origin attachment',async()=>{
   const result=await installerDownload(req('/download/windows'),async(url,opts)=>{
-    assert.match(url,/windows-signed\/MudraBridgeSetup\.exe$/);
+    assert.match(url,/windows-demo\/MudraBridgeSetup\.exe$/);
     assert.deepEqual(opts,{method:'GET',redirect:'follow'});
     return new Response(Uint8Array.from([77,90,1,2]),{headers:{'Content-Type':'application/octet-stream'}});
   });
@@ -40,4 +40,12 @@ test('reject HTML and unknown routes; handle upstream failures',async()=>{
   assert.equal(r.status,503);assert.equal(r.headers.get('Content-Disposition'),null);
   assert.equal((await installerDownload(req('/download/other'),async()=>{throw Error('must not fetch');})).status,404);
   assert.equal((await installerDownload(req('/download/windows'),async()=>{throw Error('unreachable');})).status,503);
+});
+
+test('signed Windows release remains independently available',async()=>{
+  const r=await installerDownload(req('/download/windows-signed'),async(url)=>{
+    assert.match(url,/windows-signed\/MudraBridgeSetup\.exe$/);
+    return new Response(new Uint8Array([77,90]));
+  });
+  assert.equal(r.status,200);
 });

@@ -159,10 +159,11 @@ class _ConsoleState extends State<Console>{
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Mudra / Web'),actions:[if(signedIn)TextButton(onPressed:()=>unawaited(logout()),child:Text('Sign out · $login'))]),body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),child:ListView(padding:const EdgeInsets.all(24),children:[
     Text(signedIn?'Device workspace':'Your devices, anywhere.',style:Theme.of(context).textTheme.headlineMedium),Text(status),const SizedBox(height:24),
     if(pairId==null)Wrap(spacing:12,runSpacing:8,children:[
-      FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('windows')),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge')),
+      FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('windows')),icon:const Icon(Icons.desktop_windows),label:const Text('Install Windows Bridge (demo)')),
       FilledButton.icon(onPressed:installerBusy?null:()=>unawaited(downloadInstaller('macos')),icon:const Icon(Icons.laptop_mac),label:const Text('Install macOS Bridge')),
     ]),
     if(pairId==null)const Padding(padding:EdgeInsets.only(top:8,bottom:16),child:Text('Install the bridge only on the computer near your Mudra.')),
+    if(pairId==null)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Windows demo: unsigned installer.')),
     if(pairId==null&&installerNotice!=null)Padding(padding:const EdgeInsets.only(bottom:12),child:Text(installerNotice!)),
     if(loading)const Center(child:Padding(padding:EdgeInsets.all(24),child:CircularProgressIndicator())),
     if(!signedIn&&!loading)Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:420),child:Card(child:Padding(padding:const EdgeInsets.all(24),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[

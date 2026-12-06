@@ -1,12 +1,13 @@
 const base = 'https://github.com/alex00Pirotskyi/mudra_flutter_web/releases/download/';
 const installers = {
-  '/download/windows': { filename: 'MudraBridgeSetup.exe', url: base + 'windows-signed/MudraBridgeSetup.exe' },
+  '/download/windows': { filename: 'MudraBridgeSetup.exe', url: base + 'windows-demo/MudraBridgeSetup.exe' },
+  '/download/windows-signed': { filename: 'MudraBridgeSetup.exe', url: base + 'windows-signed/MudraBridgeSetup.exe' },
   '/download/macos': { filename: 'MudraBridge-macOS.dmg', url: base + 'macos-demo/MudraBridge-macOS.dmg' }
 };
 const common = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const fail = (error,status) => Response.json({error},{status,headers:common});
 
-// The only upstream URLs are the two fixed public installer assets. No user input,
+// The only upstream URLs are the fixed public installer assets. No user input,
 // cookies, authorization or request headers are passed to GitHub.
 export async function installerDownload(request,fetchAsset=fetch){
   const path=new URL(request.url).pathname;

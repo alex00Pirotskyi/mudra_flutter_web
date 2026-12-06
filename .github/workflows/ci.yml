@@ -88,3 +88,34 @@ jobs:
           name: mudra-bridge-macos-development
           path: dist/MudraBridge-macOS-development.zip
           if-no-files-found: error
+  publish-windows-demo:
+    needs: [relay, web, bridge-windows]
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: mudra-windows-demo-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mudra-bridge-setup
+          path: dist
+      - name: Publish standard Inno Setup demo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -s dist/MudraBridgeSetup.exe
+          (cd dist && sha256sum MudraBridgeSetup.exe > MudraBridgeSetup.sha256)
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            echo "Newer main commit exists; skipping stale package."
+            exit 0
+          fi
+          if ! gh release view windows-demo >/dev/null 2>&1; then
+            gh release create windows-demo --target "$GITHUB_SHA" --prerelease --title "Mudra Bridge for Windows (unsigned demo)" --notes "Unsigned proof-of-concept build for controlled testing."
+          fi
+          gh release upload windows-demo dist/MudraBridgeSetup.exe dist/MudraBridgeSetup.sha256 --clobber
+          gh release edit windows-demo --title "Mudra Bridge for Windows (unsigned demo)" --notes "Unsigned Inno Setup demo from commit $GITHUB_SHA. Build and installation/uninstallation smoke tests passed. These checks are not a malware scan. Windows or Chrome may warn about an unknown publisher. Do not proceed if your security software detects malware."

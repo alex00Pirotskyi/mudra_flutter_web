@@ -32,7 +32,7 @@ Source: "..\bridge\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags:
 
 [Icons]
 Name: "{group}\Mudra Bridge"; Filename: "{app}\mudra_bridge.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\Mudra Bridge"; Filename: "{app}\mudra_bridge.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Mudra Bridge"; Filename: "{app}\mudra_bridge.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\mudra_bridge.exe"; Description: "Launch Mudra Bridge"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\mudra_bridge.exe"; Description: "{cm:LaunchProgram,Mudra Bridge}"; Flags: nowait postinstall skipifsilent
