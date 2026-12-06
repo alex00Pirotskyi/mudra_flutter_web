@@ -37,6 +37,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test local certificate lookup using Windows PowerShell
+        shell: powershell
+        run: ./installer/test-local-certificate.ps1
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
